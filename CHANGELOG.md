@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.4] - 12.12.2026
+
+### 🐛 Fixes
+
+- **Words on closely set lines get their own boxes again.** The detector's
+  box for a line, grown and padded, can reach into the line above or below.
+  That line's ink filled the columns where this one has its word gaps, so the
+  whole line came back as a single box, with a sliver of the neighbour's
+  descender in front of it holding the first word. Word gaps are now looked
+  for only in the line's own rows: the block of ink the crop is centred on.
+  Recognition is unchanged.
+- **A sliver no longer takes a word of its own.** When the ink shows a thin
+  stray span beside a line, several words may now share it with the span next
+  to it, instead of the sliver taking the first word and every later word
+  moving one box along.
+
 ## [0.6.3] - 12.12.2026
 
 ### 🐛 Fixes
