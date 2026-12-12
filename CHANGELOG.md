@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.6.5] - 12.12.2026
+
+### 🐛 Fixes
+
+- **OCR word boxes come from where the model read each character.** The
+  detector puts icons and bullets in the same line region as the text beside
+  them, and pairing the line's words with its ink by width could not tell an
+  icon from a short word: on screenshots "PM" landed on a thumbs-up icon and
+  "HR" on a robot icon, so selecting or redacting one word hit another. The
+  line is now read on ppu-paddle-ocr's own recognition session with its
+  preprocessing and CTC decode ported (ppu-paddle-ocr 6.6.0, MIT), which keeps
+  each character's position: every word takes the ink under its own
+  characters, and ink nothing was read in (an icon) gets no word. The text and
+  confidence are exactly ppu's. If a ppu release changes the service's shape,
+  ppu reads the line and words are paired by width as before.
+- **Word gaps in light text on dark screens.** Ink was "darker than the
+  midpoint", so a dark background counted as ink and no gap was ever blank.
+  Ink is now measured from the tone of the crop's border.
+- **A space is measured against the text, not the crop.** An icon button on
+  the line made the crop tall enough that "12:39 PM" read as one word.
+
 ## [0.6.4] - 12.12.2026
 
 ### 🐛 Fixes
