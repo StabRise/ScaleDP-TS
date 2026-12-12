@@ -206,9 +206,16 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
     // mean-based test only ever fires on the densest stems, tearing words apart
     // between their own letters.
     const ink = (lightest + darkest) / 2
+
+    // Only the line's own rows. On closely set lines the detector's box, grown
+    // and padded, reaches into the line above or below, and that line's ink
+    // fills the columns where this one has its word gaps: the whole line came
+    // back as one span, plus a sliver of the neighbour's descender.
+    const [top, bottom] = ownRows(luminance, width, height, ink)
+
     const counts = new Int32Array(width)
-    for (let y = 0, p = 0; y < height; y++) {
-        for (let x = 0; x < width; x++, p++) {
+    for (let y = top; y < bottom; y++) {
+        for (let x = 0, p = y * width; x < width; x++, p++) {
             if ((luminance[p] as number) < ink) counts[x] = (counts[x] as number) + 1
         }
     }
@@ -255,7 +262,7 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
     return merged.map(([x0, x1]) => {
         let y0 = -1
         let y1 = 0
-        for (let y = 0; y < height; y++) {
+        for (let y = top; y < bottom; y++) {
             let count = 0
             for (let x = x0; x < x1; x++) {
                 if ((luminance[y * width + x] as number) < ink) count++
@@ -265,8 +272,60 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
                 y1 = y + 1
             }
         }
-        return y0 < 0 ? { x0, x1, y0: 0, y1: height } : { x0, x1, y0, y1 }
+        return y0 < 0 ? { x0, x1, y0: top, y1: bottom } : { x0, x1, y0, y1 }
     })
+}
+
+/**
+ * The rows of a line crop that belong to the line itself, as [top, bottom).
+ *
+ * Rows with ink form blocks separated by blank rows: the line, and possibly
+ * the edge of a neighbouring line, an accent or the dot of an i. The line is
+ * the block with the most ink in the middle half of the crop, because the
+ * detector centred the crop on it; a neighbour only reaches in from an edge.
+ * A line's own ascenders and descenders join its body without a blank row,
+ * so they stay in.
+ */
+export function ownRows(
+    luminance: Float32Array,
+    width: number,
+    height: number,
+    ink: number
+): [number, number] {
+    const rowInk = new Int32Array(height)
+    for (let y = 0, p = 0; y < height; y++) {
+        for (let x = 0; x < width; x++, p++) {
+            if ((luminance[p] as number) < ink) rowInk[y] = (rowInk[y] as number) + 1
+        }
+    }
+
+    const blocks: [number, number][] = []
+    let start = -1
+    for (let y = 0; y <= height; y++) {
+        const inked = y < height && (rowInk[y] as number) > 0
+        if (inked && start < 0) start = y
+        else if (!inked && start >= 0) {
+            blocks.push([start, y])
+            start = -1
+        }
+    }
+    if (blocks.length <= 1) return [0, height]
+
+    const middleTop = Math.floor(height / 4)
+    const middleBottom = Math.ceil((height * 3) / 4)
+    let best: [number, number] = [0, height]
+    let most = -1
+    for (const [from, to] of blocks) {
+        let weight = 0
+        for (let y = Math.max(from, middleTop); y < Math.min(to, middleBottom); y++) {
+            weight += rowInk[y] as number
+        }
+        if (weight > most) {
+            most = weight
+            best = [from, to]
+        }
+    }
+    return best
 }
 
 /**

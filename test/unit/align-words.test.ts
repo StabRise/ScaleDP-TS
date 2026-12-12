@@ -51,6 +51,24 @@ describe('alignSpans', () => {
         ])
     })
 
+    it('lets a sliver join a gapless span rather than take a word of its own', () => {
+        // Measured on a screenshot: the projection found no gaps in "with the
+        // precision of manual editing." and a 4px sliver before it. Given a
+        // word, the sliver took "with", and the long span began with "the"
+        // over the glyphs of "with": selecting "the precisi" gave "precision".
+        const line = words('with the precision of manualediting.')
+        expect(pairs(line, [span(489, 493), span(497, 748)])).toEqual([
+            ['with the precision of manualediting.', 489, 748],
+        ])
+    })
+
+    it('still gives a real short word its own span', () => {
+        expect(pairs(words('a partner'), [span(0, 10), span(18, 80)])).toEqual([
+            ['a', 0, 10],
+            ['partner', 18, 80],
+        ])
+    })
+
     it('merges a word the ink split in two', () => {
         expect(pairs(words('Hello World'), [span(0, 22), span(26, 50), span(60, 110)])).toEqual([
             ['Hello', 0, 50],

@@ -27,6 +27,9 @@ export interface Paired {
  */
 const GROUP_PENALTY = 0.7
 
+/** The most spans that several words may share at once. */
+const MAX_SHARED_SPANS = 3
+
 /**
  * Pair the words the model read with the ink spans the image shows.
  *
@@ -45,7 +48,10 @@ const GROUP_PENALTY = 0.7
  *   span rather than the span cut to match, because a cut by character count
  *   would be the count drawn as a rectangle, not geometry;
  * - one word to several spans, where the ink gapped where the model read no
- *   space: a wide letter gap, a dropped space, or a sliver at the edge.
+ *   space: a wide letter gap, a dropped space, or a sliver at the edge;
+ * - several words to a few spans, where a sliver sits beside a span the
+ *   projection found no gaps in. Without this the sliver had to take a word
+ *   of its own, and every word after it moved one place along the line.
  *
  * Every span is kept, so no measured ink is dropped, and the words stay in
  * reading order.
@@ -59,6 +65,13 @@ export function alignSpans(tokens: readonly string[], spans: readonly Span[]): P
     const ink = widths.reduce((total, width) => total + width, 0)
     const letters = tokens.reduce((total, token) => total + token.length, 0) || 1
     const perLetter = ink / letters
+
+    const inkBefore = [0]
+    for (const width of widths) inkBefore.push((inkBefore[inkBefore.length - 1] as number) + width)
+    const lettersBefore = [0]
+    for (const token of tokens) {
+        lettersBefore.push((lettersBefore[lettersBefore.length - 1] as number) + token.length)
+    }
 
     const misfit = (measured: number, chars: number) =>
         Math.abs(Math.log(measured / Math.max(perLetter, chars * perLetter)))
@@ -77,31 +90,23 @@ export function alignSpans(tokens: readonly string[], spans: readonly Span[]): P
             let cheapest = Number.POSITIVE_INFINITY
             let step: [number, number] = [0, 0]
 
-            // Words t-a .. t-1 onto span s-1. A space the ink did not show
-            // counts as half a letter.
-            let chars = -0.5
-            for (let a = 1; a <= t; a++) {
-                chars += (tokens[t - a] as string).length + 0.5
-                const before = (best[t - a] as number[])[s - 1] as number
-                if (before === Number.POSITIVE_INFINITY) continue
-                const cost = before + misfit(widths[s - 1] as number, chars) + GROUP_PENALTY * (a - 1)
-                if (cost < cheapest) {
-                    cheapest = cost
-                    step = [a, 1]
-                }
-            }
-
-            // Word t-1 across spans s-b .. s-1, their gaps left out.
-            const length = (tokens[t - 1] as string).length
-            let measured = widths[s - 1] as number
-            for (let b = 2; b <= s; b++) {
-                measured += widths[s - b] as number
-                const before = (best[t - 1] as number[])[s - b] as number
-                if (before === Number.POSITIVE_INFINITY) continue
-                const cost = before + misfit(measured, length) + GROUP_PENALTY * (b - 1)
-                if (cost < cheapest) {
-                    cheapest = cost
-                    step = [1, b]
+            // Words t-a .. t-1 across spans s-b .. s-1 (their gaps left out).
+            for (let b = 1; b <= s; b++) {
+                const measured = (inkBefore[s] as number) - (inkBefore[s - b] as number)
+                // Several words share several spans only when the spans are
+                // few: a sliver beside a span the words really sit on.
+                const maxWords = b > MAX_SHARED_SPANS ? 1 : t
+                for (let a = 1; a <= maxWords; a++) {
+                    const before = (best[t - a] as number[])[s - b] as number
+                    if (before === Number.POSITIVE_INFINITY) continue
+                    // A space the ink did not show counts as half a letter.
+                    const chars =
+                        (lettersBefore[t] as number) - (lettersBefore[t - a] as number) + 0.5 * (a - 1)
+                    const cost = before + misfit(measured, chars) + GROUP_PENALTY * (a - 1 + (b - 1))
+                    if (cost < cheapest) {
+                        cheapest = cost
+                        step = [a, b]
+                    }
                 }
             }
 
