@@ -5,18 +5,13 @@
 import { describe, expect, it } from 'vitest'
 import { ownRows } from '../../src/ocr/paddle-words.js'
 
-/** A crop `width` wide whose row y has `inkPerRow[y]` dark pixels at its left. */
-const crop = (inkPerRow: number[], width = 200) => {
-    const luminance = new Float32Array(width * inkPerRow.length).fill(255)
+/** Rows of ink: row y has `inkPerRow[y]` ink pixels at its left. */
+const rows = (inkPerRow: number[], width = 200) => {
+    const inkAt = new Uint8Array(width * inkPerRow.length)
     inkPerRow.forEach((count, y) => {
-        for (let x = 0; x < count; x++) luminance[y * width + x] = 80
+        for (let x = 0; x < count; x++) inkAt[y * width + x] = 1
     })
-    return { luminance, width, height: inkPerRow.length }
-}
-
-const rows = (inkPerRow: number[]) => {
-    const { luminance, width, height } = crop(inkPerRow)
-    return ownRows(luminance, width, height, 160)
+    return ownRows(inkAt, width, inkPerRow.length)
 }
 
 describe('ownRows', () => {

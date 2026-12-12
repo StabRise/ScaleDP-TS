@@ -29,8 +29,9 @@ import {
 } from '../core/image.js'
 import type { StageContext } from '../core/pipeline.js'
 import { type Box, boxFromBBox, boxFromPolygon, isRotated } from '../schemas/box.js'
-import { alignSpans, type Span } from './align-words.js'
+import { alignSpans, placeWords, type Span } from './align-words.js'
 import type { LineOrientationClassifier } from './line-orientation.js'
+import { readerOf, readLines } from './paddle-read.js'
 import type { PaddleRecognitionService } from './paddle-service.js'
 
 /**
@@ -103,7 +104,14 @@ export async function readRegions(
 
     // One inference per region, whatever the box level asked for. The line is
     // the unit the model reads best, so it is the unit it is handed.
-    const read = await recognizeCrops(recognition, crops, ctx)
+    //
+    // Read here, on ppu's own session, when its service has the shape this was
+    // written against: the same text, plus where each character sits, which
+    // places every word on its own ink. Otherwise ppu reads it, without.
+    const reader = readerOf(recognition)
+    const read = reader
+        ? await readLines(reader, crops, ctx.signal)
+        : await recognizeCrops(recognition, crops, ctx)
 
     const out: Box[] = []
     for (const [i, region] of regions.entries()) {
@@ -149,8 +157,18 @@ function splitIntoWords(
     const tokens = result.text.split(/\s+/).filter((token) => token.length > 0)
     if (tokens.length === 0) return []
 
-    const spans = wordSpans(crop, wordGapRatio)
-    const paired = alignSpans(tokens, spans)
+    // By where the model read each character, when it says; by ink widths
+    // otherwise.
+    const placed = result.positions
+        ? placeWords(
+              result.text,
+              result.positions,
+              wordSpans(crop, wordGapRatio, true),
+              crop.width,
+              wordSpans(crop, wordGapRatio)
+          )
+        : null
+    const paired = placed ?? alignSpans(tokens, wordSpans(crop, wordGapRatio))
 
     return paired.map(({ span, text }) => ({
         ...spanBox(span, crop, geometry, inverted, scaleFactor, rotated),
@@ -160,63 +178,123 @@ function splitIntoWords(
 }
 
 /**
+ * The narrowest blank run that is a space, as a share of the text's height
+ * (the median height of its ink pieces). About what `gapRatio` comes to on a
+ * crop of ordinary height.
+ */
+const SPACE_PER_TEXT_HEIGHT = 0.55
+
+/**
  * Where the words are in a straightened line crop.
  *
- * A vertical projection of the ink: columns darker than the midpoint between
- * the crop's lightest and darkest column are "ink", and a run of blank columns
- * at least `gapRatio` of the crop's height wide is a space. Anything narrower
- * is letter spacing.
+ * A vertical projection of the ink: a pixel is ink when it stands more than
+ * a third of the way from the paper (the crop border's tone) to the crop's
+ * strongest contrast, and a run of blank columns at least `gapRatio` of the crop's
+ * height wide is a space. Anything narrower is letter spacing.
  *
- * The threshold is taken from the crop's own range rather than a fixed value,
- * so a grey scan and a black-on-white one both split at the same place, and a
- * light-on-dark crop is handled by the same comparison. A crop with no gaps --
+ * The threshold is taken from the crop's own tones rather than a fixed value,
+ * so a grey scan, black on white and light text on a dark screen all split at
+ * the same place. A crop with no gaps --
  * one word, or a script that does not use spaces -- comes back as a single
  * span, which is exactly the region-level result.
+ *
+ * With `pieces`, any blank of two columns or more ends a span: the finest cut,
+ * for placing characters by position (`placeWords`), where letters cut apart
+ * are joined again by the word they were read in.
  */
-export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
+export function wordSpans(crop: OffscreenCanvas, gapRatio: number, pieces = false): Span[] {
     const { width, height } = crop
     const whole: Span[] = [{ x0: 0, x1: width, y0: 0, y1: height }]
     if (width < 2) return whole
 
     const { data } = context2d(crop).getImageData(0, 0, width, height)
 
-    // Per-pixel luminance, composited over white. Padding can push a crop past
-    // the edge of the page, and those pixels are transparent *black* -- read
-    // raw they would be the darkest ink on the crop, and every line would
-    // "start" with a word made of its own margin.
-    const luminance = new Float32Array(width * height)
-    let lightest = Number.POSITIVE_INFINITY
-    let darkest = Number.NEGATIVE_INFINITY
-    for (let i = 0, p = 0; p < width * height; p++, i += 4) {
-        const alpha = (data[i + 3] as number) / 255
-        const lum =
+    // Per-pixel luminance. Padding can push a crop past the edge of the page,
+    // and those pixels are transparent: they are neither paper nor ink, and
+    // read raw (transparent *black*) every line would "start" with a word made
+    // of its own margin.
+    const count = width * height
+    const luminance = new Float32Array(count)
+    const opaque = new Uint8Array(count)
+    for (let i = 0, p = 0; p < count; p++, i += 4) {
+        luminance[p] =
             0.299 * (data[i] as number) + 0.587 * (data[i + 1] as number) + 0.114 * (data[i + 2] as number)
-        const value = alpha * lum + (1 - alpha) * 255
-        luminance[p] = value
-        if (value < lightest) lightest = value
-        if (value > darkest) darkest = value
+        opaque[p] = (data[i + 3] as number) >= 128 ? 1 : 0
     }
 
+    // The paper is the tone of the crop's border: the detector's padding puts
+    // background there, whichever way round the line is printed. Ink is
+    // whatever stands well away from it -- darker on a white page, lighter on
+    // a dark screen, either on a coloured band. Taking ink as "darker than the
+    // midpoint" read a dark screen's background as ink and light text as
+    // paper, so no gap between words was ever blank.
+    const border: number[] = []
+    const edge = (p: number) => {
+        if (opaque[p]) border.push(luminance[p] as number)
+    }
+    for (let x = 0; x < width; x++) {
+        edge(x)
+        edge((height - 1) * width + x)
+    }
+    for (let y = 1; y < height - 1; y++) {
+        edge(y * width)
+        edge(y * width + width - 1)
+    }
+    if (border.length === 0) {
+        for (let p = 0; p < count; p++) if (opaque[p]) border.push(luminance[p] as number)
+    }
+    if (border.length === 0) return whole
+    border.sort((a, b) => a - b)
+    const paper = border[border.length >> 1] as number
+
+    // The strongest contrast, but not one stray pixel's: a bright icon or a
+    // speck beside faint grey text would otherwise lift the threshold over it.
+    const deviations = new Int32Array(256)
+    let opaqueCount = 0
+    for (let p = 0; p < count; p++) {
+        if (!opaque[p]) continue
+        const deviation = Math.min(255, Math.round(Math.abs((luminance[p] as number) - paper)))
+        deviations[deviation] = (deviations[deviation] as number) + 1
+        opaqueCount++
+    }
+    let contrast = 0
+    let strongest = 0
+    for (let seen = 0, d = 0; d < 256; d++) {
+        const n = deviations[d] as number
+        if (n === 0) continue
+        strongest = d
+        if (contrast === 0 && seen + n >= opaqueCount * 0.99) contrast = d
+        seen += n
+    }
+    // Text that is under 1% of the crop is still text, not noise.
+    if (contrast < 32) contrast = strongest
     // A crop of one flat tone has nothing to cut on.
-    if (darkest - lightest < 32) return whole
+    if (contrast < 32) return whole
 
     // Count ink *pixels* per column, not the column's average darkness. A
     // column crossing a glyph is mostly background -- a stem is thin and the
-    // text is shorter than the crop -- so its mean sits near white and a
+    // text is shorter than the crop -- so its mean sits near the paper and a
     // mean-based test only ever fires on the densest stems, tearing words apart
     // between their own letters.
-    const ink = (lightest + darkest) / 2
+    // A third of the way, not half: faint grey text beside bright icons on a
+    // dark screen sits well under half of the icons' contrast. The floor keeps
+    // scan and JPEG noise on the paper.
+    const threshold = Math.max(28, contrast / 3)
+    const inkAt = new Uint8Array(count)
+    for (let p = 0; p < count; p++) {
+        inkAt[p] = opaque[p] && Math.abs((luminance[p] as number) - paper) > threshold ? 1 : 0
+    }
 
     // Only the line's own rows. On closely set lines the detector's box, grown
     // and padded, reaches into the line above or below, and that line's ink
     // fills the columns where this one has its word gaps: the whole line came
     // back as one span, plus a sliver of the neighbour's descender.
-    const [top, bottom] = ownRows(luminance, width, height, ink)
+    const [top, bottom] = ownRows(inkAt, width, height)
 
     const counts = new Int32Array(width)
     for (let y = top; y < bottom; y++) {
         for (let x = 0, p = y * width; x < width; x++, p++) {
-            if ((luminance[p] as number) < ink) counts[x] = (counts[x] as number) + 1
+            if (inkAt[p]) counts[x] = (counts[x] as number) + 1
         }
     }
 
@@ -224,7 +302,7 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
     const floor = Math.max(1, Math.round(height * 0.02))
     const inked = (x: number) => (counts[x] as number) > floor
 
-    const minGap = Math.max(2, Math.round(height * gapRatio))
+    const cropGap = Math.max(2, Math.round(height * gapRatio))
     const columns: [number, number][] = []
     let start = -1
     let blank = 0
@@ -232,7 +310,7 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
         if (inked(x)) {
             // Close the previous word only once the blank run was wide enough;
             // a narrower one was letter spacing and belongs to the same word.
-            if (start >= 0 && blank >= minGap) {
+            if (start >= 0 && blank >= cropGap) {
                 columns.push([start, x - blank])
                 start = x
             } else if (start < 0) {
@@ -247,6 +325,34 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
     }
     if (start >= 0) columns.push([start, width])
     if (columns.length === 0) return whole
+
+    // A space is measured against the text, not the crop. The ratio was tuned
+    // on crops about as tall as their text plus the detector's margin; an
+    // icon button or a highlight band on the line makes the box much taller,
+    // and then the space between "12:39" and "PM" counted as letter spacing.
+    // The text's height is the median height of the ink pieces: there are
+    // many letters and few icons, and it does not change with the crop.
+    const minGap = pieces
+        ? 2
+        : Math.min(cropGap, Math.max(2, Math.round(SPACE_PER_TEXT_HEIGHT * textHeight())))
+    function textHeight(): number {
+        const heights = columns.map(([x0, x1]) => {
+            let y0 = -1
+            let y1 = 0
+            for (let y = top; y < bottom; y++) {
+                for (let x = x0; x < x1; x++) {
+                    if (inkAt[y * width + x]) {
+                        if (y0 < 0) y0 = y
+                        y1 = y + 1
+                        break
+                    }
+                }
+            }
+            return y0 < 0 ? 0 : y1 - y0
+        })
+        heights.sort((a, b) => a - b)
+        return (heights[heights.length >> 1] as number) || height
+    }
 
     // Merge back the runs that were only separated by letter spacing, then trim
     // each word to the rows it actually inks. Without the trim a word narrower
@@ -265,7 +371,7 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
         for (let y = top; y < bottom; y++) {
             let count = 0
             for (let x = x0; x < x1; x++) {
-                if ((luminance[y * width + x] as number) < ink) count++
+                if (inkAt[y * width + x]) count++
             }
             if (count > 0) {
                 if (y0 < 0) y0 = y
@@ -286,16 +392,11 @@ export function wordSpans(crop: OffscreenCanvas, gapRatio: number): Span[] {
  * A line's own ascenders and descenders join its body without a blank row,
  * so they stay in.
  */
-export function ownRows(
-    luminance: Float32Array,
-    width: number,
-    height: number,
-    ink: number
-): [number, number] {
+export function ownRows(inkAt: Uint8Array, width: number, height: number): [number, number] {
     const rowInk = new Int32Array(height)
     for (let y = 0, p = 0; y < height; y++) {
         for (let x = 0; x < width; x++, p++) {
-            if ((luminance[p] as number) < ink) rowInk[y] = (rowInk[y] as number) + 1
+            if (inkAt[p]) rowInk[y] = (rowInk[y] as number) + 1
         }
     }
 
@@ -375,6 +476,8 @@ function spanBox(
 interface ReadResult {
     text: string
     score: number
+    /** Where each character of `text` was read, 0..1 across the crop; see `readLines`. */
+    positions?: number[] | null
 }
 
 /**
