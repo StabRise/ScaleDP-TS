@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.6.3] - 12.12.2026
+
+### 🐛 Fixes
+
+- **OCR words no longer slide onto their neighbours' boxes.** A line is read
+  whole and then cut into words at the gaps in its ink. When one gap was too
+  narrow to see ("assigned to" inked as one span) and a stray span turned up
+  elsewhere (a glyph cut off at the image edge), the word and span counts
+  still matched, and pairing them by position put every word in between on
+  the next word's box. Selecting "partner." in a viewer then selected "a".
+  Words are now paired with spans by width: each word should take ink in
+  proportion to its letters, so several words can share one span and one
+  word can cover several, whichever fits the ink best.
+
 ## [0.6.2] - 11.11.2026
 
 ### 🐛 Fixes
