@@ -11,6 +11,7 @@ import { decodeImage, toImageData } from '../../src/core/image.js'
 import { Pipeline, type Row } from '../../src/core/pipeline.js'
 import {
     type ImagePlacement,
+    imageDataSize,
     imageDataToOwnedCanvas,
     PdfEmbeddedImages,
     PdfMergeImageText,
@@ -90,6 +91,28 @@ describe('imageDataToOwnedCanvas', () => {
         const data = new Uint8ClampedArray([10, 20, 30, 40, 50, 60])
         const out = toImageData(imageDataToOwnedCanvas({ data, width: 2, height: 1, kind: 2 })).data
         expect([out[0], out[1], out[2], out[3]]).toEqual([10, 20, 30, 255])
+    })
+
+    it('copies a VideoFrame, which pdf.js hands on for a JPEG decoded with ImageDecoder', async () => {
+        // A VideoFrame has displayWidth/displayHeight but no width/height;
+        // reading .width gave NaN and OffscreenCanvas threw.
+        const source = new OffscreenCanvas(3, 2)
+        const ctx = source.getContext('2d') as OffscreenCanvasRenderingContext2D
+        ctx.fillStyle = '#0000ff'
+        ctx.fillRect(0, 0, 3, 2)
+        const frame = new VideoFrame(source, { timestamp: 0 })
+        try {
+            const imgData = { bitmap: frame, width: 3, height: 2 }
+            expect(imageDataSize(imgData)).toEqual({ width: 3, height: 2 })
+
+            const canvas = imageDataToOwnedCanvas(imgData)
+            expect([canvas.width, canvas.height]).toEqual([3, 2])
+            const { data } = toImageData(canvas)
+            expect(data[2]).toBeGreaterThan(200)
+            expect(data[0]).toBeLessThan(50)
+        } finally {
+            frame.close()
+        }
     })
 })
 

@@ -388,10 +388,28 @@ const GRAYSCALE_1BPP = 1
 const RGB_24BPP = 2
 const RGBA_32BPP = 3
 
+/**
+ * What pdf.js puts in `bitmap`: an `ImageBitmap`, or -- for a JPEG decoded with
+ * `ImageDecoder` (Chrome) -- a `VideoFrame`, which has no `width`/`height`, only
+ * `displayWidth`/`displayHeight`. Both can be drawn with `drawImage`.
+ */
+type PdfjsBitmap = ImageBitmap | VideoFrame
+
 interface BitmapImageData {
-    bitmap: ImageBitmap
+    bitmap: PdfjsBitmap
     width: number
     height: number
+}
+
+/** Pixel size of a pdf.js bitmap, `VideoFrame` included; undefined when unknown. */
+function bitmapSize(bitmap: PdfjsBitmap | undefined): { width?: number; height?: number } {
+    if (!bitmap) return {}
+    const frame = bitmap as Partial<VideoFrame>
+    const image = bitmap as Partial<ImageBitmap>
+    return {
+        width: frame.displayWidth ?? image.width,
+        height: frame.displayHeight ?? image.height,
+    }
 }
 
 interface BinaryImageData {
@@ -427,7 +445,11 @@ export function imageDataToOwnedCanvas(imgData: unknown): OffscreenCanvas {
 
     const withBitmap = imgData as Partial<BitmapImageData>
     if (withBitmap.bitmap) {
-        const canvas = createCanvas(withBitmap.bitmap.width, withBitmap.bitmap.height)
+        const { width, height } = imageDataSize(imgData)
+        if (!(width >= 1 && height >= 1)) {
+            throw new TypeError(`pdf.js image bitmap has no usable size (${width}x${height})`)
+        }
+        const canvas = createCanvas(width, height)
         const ctx = context2d(canvas)
         // drawImage composites, so filling first is all the white ground needs.
         ctx.fillStyle = '#ffffff'
@@ -512,8 +534,9 @@ function toRgba(image: BinaryImageData): Uint8ClampedArray<ArrayBuffer> {
 /** Native pixel size of pdf.js image data, whichever shape it arrived in. */
 export function imageDataSize(imgData: unknown): { width: number; height: number } {
     const image = imgData as Partial<BitmapImageData & BinaryImageData> | null
-    const width = image?.bitmap?.width ?? image?.width ?? 0
-    const height = image?.bitmap?.height ?? image?.height ?? 0
+    const bitmap = bitmapSize(image?.bitmap)
+    const width = bitmap.width ?? image?.width ?? 0
+    const height = bitmap.height ?? image?.height ?? 0
     return { width, height }
 }
 
