@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.6] - 14.12.2026
+
+### 🐛 Fixes
+
+- **Text in scanned JPEGs is read again in Chrome.** pdf.js 6.3 decodes JPEG
+  images with `ImageDecoder` there and hands them on as a `VideoFrame`, which
+  has `displayWidth`/`displayHeight` but no `width`/`height`. Copying it gave a
+  canvas of size NaN, so `PdfEmbeddedImages` failed on every page with a
+  scanned JPEG ("Failed to construct 'OffscreenCanvas': Value is not of type
+  'unsigned long'"). The size is now read from the frame.
+
 ## [0.6.5] - 12.12.2026
 
 ### 🐛 Fixes
