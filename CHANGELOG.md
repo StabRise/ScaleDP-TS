@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.6.7] - 16.12.2026
+
+### 🐛 Fixes
+
+- **Signature detection works.** `YoloOnnxDetector` looked for the model's
+  input size in a `dims` field that onnxruntime-web does not have (it is
+  `shape`), so every model got the 960x960 default, and it used one side for
+  both. The signature model takes 960x768 (HxW), so every page failed in
+  OrtRun ("Got invalid dimensions for input") and `SignatureDetector` returned
+  no boxes. Height and width are now read from `shape`, as Python ScaleDP
+  does, and the page is letterboxed to that size. The face model is 960x960,
+  so face detection is unchanged.
+- **A stage declared `enabled: false` can be turned on by the run.**
+  `ScaleDpWorkerPool` kept every descriptor with `enabled: false` off, which is
+  meant only for the stages a slice leaves out, so a caller's
+  `enabled: { id: true }` could never switch on a stage that is off by
+  default. Only the slice's own out-of-range stages are forced off now.
+
 ## [0.6.6] - 14.12.2026
 
 ### 🐛 Fixes
