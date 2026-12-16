@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+    containment,
     type Detection,
     decodeYoloOutput,
     iou,
+    mergeTileDetections,
     nonMaximumSuppression,
     readInputSize,
+    tileGrid,
+    YoloOnnxDetector,
 } from '../../src/detect/yolo-onnx.js'
 
 describe('iou', () => {
@@ -108,5 +112,75 @@ describe('readInputSize', () => {
         expect(readInputSize(session([1, 3, 'height', 640]))).toEqual({ width: 640, height: 640 })
         expect(readInputSize(session([1, 3, 'height', 'width']))).toEqual({ width: 960, height: 960 })
         expect(readInputSize({} as never)).toEqual({ width: 960, height: 960 })
+    })
+})
+
+describe('tileGrid', () => {
+    it('is the whole image for 1x1', () => {
+        expect(tileGrid(1191, 1684, 1, 1, 0.2)).toEqual([[0, 0, 1191, 1684]])
+    })
+
+    it('covers the image edge to edge, neighbours overlapping', () => {
+        const tiles = tileGrid(1191, 1684, 4, 2, 0.2)
+        expect(tiles).toHaveLength(8)
+        for (const [x, y, w, h] of tiles) {
+            expect(x).toBeGreaterThanOrEqual(0)
+            expect(y).toBeGreaterThanOrEqual(0)
+            expect(x + w).toBeLessThanOrEqual(1191)
+            expect(y + h).toBeLessThanOrEqual(1684)
+        }
+        // Last row and column flush with the far edges.
+        expect(Math.max(...tiles.map(([x, , w]) => x + w))).toBe(1191)
+        expect(Math.max(...tiles.map(([, y, , h]) => y + h))).toBe(1684)
+        // Rows overlap: each starts before the previous one ends.
+        const rows = [...new Set(tiles.map(([, y, , h]) => `${y},${h}`))].map((r) => r.split(',').map(Number))
+        for (let i = 1; i < rows.length; i++) {
+            const [prevY, prevH] = rows[i - 1] as [number, number]
+            expect((rows[i] as [number, number])[0]).toBeLessThan(prevY + prevH)
+        }
+    })
+})
+
+describe('mergeTileDetections', () => {
+    const det = (bbox: [number, number, number, number], score: number, classId = 0): Detection => ({
+        bbox,
+        score,
+        classId,
+        label: 'signature',
+    })
+
+    it('drops a sliver a tile edge cut off a box found whole elsewhere', () => {
+        const whole = det([622, 904, 830, 975], 0.72)
+        const sliver = det([625, 901, 660, 975], 0.3)
+        expect(containment(sliver.bbox, whole.bbox)).toBeGreaterThan(0.9)
+        expect(iou(sliver.bbox, whole.bbox)).toBeLessThan(0.5)
+        expect(mergeTileDetections([sliver, whole], 0.5)).toEqual([whole])
+    })
+
+    it('keeps neighbouring objects and the higher score of a duplicate', () => {
+        const a = det([0, 0, 100, 50], 0.6)
+        const aAgain = det([2, 1, 101, 52], 0.8)
+        const b = det([0, 60, 100, 110], 0.5)
+        const merged = mergeTileDetections([a, aAgain, b], 0.5)
+        expect(merged).toEqual([aAgain, b])
+    })
+
+    it('never lets one class absorb another', () => {
+        const big = det([0, 0, 100, 100], 0.9, 0)
+        const inside = det([10, 10, 20, 20], 0.5, 1)
+        expect(mergeTileDetections([big, inside], 0.5)).toHaveLength(2)
+    })
+})
+
+describe('YoloOnnxDetector tiling params', () => {
+    it('defaults to the whole image', () => {
+        const stage = new YoloOnnxDetector({ model: 'x' })
+        expect(stage.params).toMatchObject({ tileRows: 1, tileCols: 1, tileOverlap: 0.2 })
+    })
+
+    it('rejects a bad grid', () => {
+        expect(() => new YoloOnnxDetector({ model: 'x', tileRows: 0 })).toThrow(RangeError)
+        expect(() => new YoloOnnxDetector({ model: 'x', tileCols: 1.5 })).toThrow(RangeError)
+        expect(() => new YoloOnnxDetector({ model: 'x', tileOverlap: 1 })).toThrow(RangeError)
     })
 })

@@ -10,7 +10,15 @@
 
 import { getConfig } from '../core/config.js'
 import { DetectionError, upstreamError } from '../core/errors.js'
-import { decodeImage, letterbox, type Size, toImageData, toNchwFloat32 } from '../core/image.js'
+import {
+    context2d,
+    createCanvas,
+    decodeImage,
+    letterbox,
+    type Size,
+    toImageData,
+    toNchwFloat32,
+} from '../core/image.js'
 import {
     ensureModelFiles,
     LazyLoad,
@@ -39,6 +47,17 @@ export interface YoloOnnxDetectorParams extends BaseStageParams {
     padding: number
     /** Emitted as DetectorOutput.type. */
     outputType: string
+    /**
+     * Run the model on a grid of overlapping tiles instead of the whole image,
+     * and merge what each tile found. Small objects on a big page (signatures
+     * on A4) shrink to a few dozen pixels at the model's input size and are
+     * merged or missed; a tile is enlarged instead. 1x1 is the whole image.
+     * Each tile is one more inference. Not in Python ScaleDP.
+     */
+    tileRows: number
+    tileCols: number
+    /** Fraction of a tile shared with its neighbour, so an object on a seam is whole in one tile. */
+    tileOverlap: number
 }
 
 export const YOLO_DETECTOR_DEFAULTS: YoloOnnxDetectorParams = Object.freeze({
@@ -52,6 +71,9 @@ export const YOLO_DETECTOR_DEFAULTS: YoloOnnxDetectorParams = Object.freeze({
     iouThreshold: 0.5,
     padding: 0,
     outputType: 'yolo',
+    tileRows: 1,
+    tileCols: 1,
+    tileOverlap: 0.2,
 })
 
 export interface Detection {
@@ -86,6 +108,65 @@ export function nonMaximumSuppression(detections: readonly Detection[], iouThres
             (other) => other.classId === detection.classId && iou(other.bbox, detection.bbox) > iouThreshold
         )
         if (!suppressed) kept.push(detection)
+    }
+    return kept
+}
+
+/**
+ * Overlapping tiles covering a `width` x `height` image, `rows` x `cols` of
+ * them, neighbours sharing `overlap` of a tile. The last row and column are
+ * flush with the far edges. `[x, y, width, height]`, in pixels.
+ */
+export function tileGrid(
+    width: number,
+    height: number,
+    rows: number,
+    cols: number,
+    overlap: number
+): [number, number, number, number][] {
+    const span = (length: number, n: number) => {
+        if (n <= 1) return [[0, length]]
+        const size = Math.ceil(length / (n - overlap * (n - 1)))
+        const step = size * (1 - overlap)
+        return Array.from({ length: n }, (_, i) => {
+            const start = Math.min(Math.round(i * step), length - size)
+            return [Math.max(0, start), Math.min(size, length)]
+        })
+    }
+    const ys = span(height, rows)
+    const xs = span(width, cols)
+    return ys.flatMap(([y, h]) => xs.map(([x, w]) => [x, y, w, h] as [number, number, number, number]))
+}
+
+/** Share of `inner`'s area that lies inside `outer`. */
+export function containment(inner: readonly number[], outer: readonly number[]): number {
+    const [ax0, ay0, ax1, ay1] = inner as [number, number, number, number]
+    const [bx0, by0, bx1, by1] = outer as [number, number, number, number]
+    const w = Math.max(0, Math.min(ax1, bx1) - Math.max(ax0, bx0))
+    const h = Math.max(0, Math.min(ay1, by1) - Math.max(ay0, by0))
+    const area = (ax1 - ax0) * (ay1 - ay0)
+    return area > 0 ? (w * h) / area : 0
+}
+
+/**
+ * Merge detections from overlapping tiles: non-maximum suppression, then drop
+ * a box that lies mostly (`containedThreshold`) inside a higher-scoring box of
+ * its class. A tile that cuts an object leaves a sliver of it, which overlaps
+ * the whole box too little for IoU to catch but sits almost entirely inside it.
+ */
+export function mergeTileDetections(
+    detections: readonly Detection[],
+    iouThreshold: number,
+    containedThreshold = 0.6
+): Detection[] {
+    const kept: Detection[] = []
+    for (const detection of nonMaximumSuppression(detections, iouThreshold)) {
+        const inside = kept.some(
+            (other) =>
+                other.classId === detection.classId &&
+                containment(detection.bbox, other.bbox) >= containedThreshold
+        )
+        if (!inside) kept.push(detection)
     }
     return kept
 }
@@ -181,6 +262,17 @@ export class YoloOnnxDetector extends Stage<YoloOnnxDetectorParams> {
                 model: (value) => {
                     if (!value) throw new RangeError('model is required')
                 },
+                tileRows: (value) => {
+                    if (!Number.isInteger(value) || value < 1)
+                        throw new RangeError('tileRows must be an integer >= 1')
+                },
+                tileCols: (value) => {
+                    if (!Number.isInteger(value) || value < 1)
+                        throw new RangeError('tileCols must be an integer >= 1')
+                },
+                tileOverlap: (value) => {
+                    if (!(value >= 0 && value < 1)) throw new RangeError('tileOverlap must be in [0, 1)')
+                },
             })
         )
     }
@@ -248,6 +340,52 @@ export class YoloOnnxDetector extends Stage<YoloOnnxDetectorParams> {
 
     /** Run the model over one decoded image, returning source-space detections. */
     async detect(source: ImageBitmap | OffscreenCanvas): Promise<Detection[]> {
+        const { tileRows, tileCols, tileOverlap, iouThreshold, padding } = this.params
+        if (tileRows <= 1 && tileCols <= 1) {
+            return nonMaximumSuppression(this.withPadding(await this.detectRaw(source), source), iouThreshold)
+        }
+
+        const found: Detection[] = []
+        for (const [x, y, width, height] of tileGrid(
+            source.width,
+            source.height,
+            tileRows,
+            tileCols,
+            tileOverlap
+        )) {
+            const tile = createCanvas(width, height)
+            context2d(tile).drawImage(source, x, y, width, height, 0, 0, width, height)
+            for (const d of await this.detectRaw(tile)) {
+                found.push({ ...d, bbox: [d.bbox[0] + x, d.bbox[1] + y, d.bbox[2] + x, d.bbox[3] + y] })
+            }
+        }
+        // Padding after the merge: grown boxes overlap more and would merge
+        // what the model kept apart.
+        const merged = mergeTileDetections(found, iouThreshold)
+        return padding > 0 ? this.withPadding(merged, source) : merged
+    }
+
+    /** Grow each box by `padding` of its size, clamped to the image. */
+    private withPadding(detections: Detection[], source: { width: number; height: number }): Detection[] {
+        const { padding } = this.params
+        return detections.map((d) => {
+            const [x0, y0, x1, y1] = d.bbox
+            const padW = (x1 - x0) * padding
+            const padH = (y1 - y0) * padding
+            return {
+                ...d,
+                bbox: [
+                    Math.max(0, x0 - padW),
+                    Math.max(0, y0 - padH),
+                    Math.min(source.width, x1 + padW),
+                    Math.min(source.height, y1 + padH),
+                ],
+            }
+        })
+    }
+
+    /** One inference over `source`: detections in its own pixels, before NMS and padding. */
+    private async detectRaw(source: ImageBitmap | OffscreenCanvas): Promise<Detection[]> {
         const session = await this.getSession()
         const size = this.inputSize
 
@@ -275,31 +413,20 @@ export class YoloOnnxDetector extends Stage<YoloOnnxDetectorParams> {
 
         const padX = Math.trunc((size.width - fitted.resized.width) / 2)
         const padY = Math.trunc((size.height - fitted.resized.height) / 2)
-        const { labels, padding } = this.params
+        const { labels } = this.params
 
-        const detections: Detection[] = raw.map(({ bbox, score, classId }) => {
-            // Undo the centred pad first, then the scale.
-            const x0 = (bbox[0] - padX) / fitted.scale
-            const y0 = (bbox[1] - padY) / fitted.scale
-            const x1 = (bbox[2] - padX) / fitted.scale
-            const y1 = (bbox[3] - padY) / fitted.scale
-
-            const padW = (x1 - x0) * padding
-            const padH = (y1 - y0) * padding
-            return {
-                bbox: [
-                    Math.max(0, x0 - padW),
-                    Math.max(0, y0 - padH),
-                    Math.min(source.width, x1 + padW),
-                    Math.min(source.height, y1 + padH),
-                ],
-                score,
-                classId,
-                label: labels[classId] ?? `class_${classId}`,
-            }
-        })
-
-        return nonMaximumSuppression(detections, this.params.iouThreshold)
+        // Undo the centred pad first, then the scale.
+        return raw.map(({ bbox, score, classId }) => ({
+            bbox: [
+                Math.max(0, (bbox[0] - padX) / fitted.scale),
+                Math.max(0, (bbox[1] - padY) / fitted.scale),
+                Math.min(source.width, (bbox[2] - padX) / fitted.scale),
+                Math.min(source.height, (bbox[3] - padY) / fitted.scale),
+            ],
+            score,
+            classId,
+            label: labels[classId] ?? `class_${classId}`,
+        }))
     }
 
     protected onError(message: string, row: Row): DetectorOutput {

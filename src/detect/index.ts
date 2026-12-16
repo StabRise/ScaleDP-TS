@@ -9,10 +9,13 @@ import { YOLO_DETECTOR_DEFAULTS, YoloOnnxDetector, type YoloOnnxDetectorParams }
 
 export type { Detection, YoloOnnxDetectorParams } from './yolo-onnx.js'
 export {
+    containment,
     DEFAULT_YOLO_INPUT,
     decodeYoloOutput,
     iou,
+    mergeTileDetections,
     nonMaximumSuppression,
+    tileGrid,
     YOLO_DETECTOR_DEFAULTS,
     YoloOnnxDetector,
     yoloSpec,
