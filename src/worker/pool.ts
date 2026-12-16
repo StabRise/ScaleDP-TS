@@ -90,6 +90,8 @@ export class ScaleDpWorkerPool {
     readonly clients: ScaleDpWorkerClient[]
     private readonly threadsPerWorker: number | undefined
     private readonly pagesPerWorker: number
+    /** Descriptors `slice` switched off because they fall outside its range. */
+    private readonly outOfSlice = new WeakSet<StageDescriptor>()
     private runCounter = 0
 
     constructor(options: ScaleDpWorkerPoolOptions) {
@@ -308,9 +310,12 @@ export class ScaleDpWorkerPool {
      * `execution_time` keys stay what they are in the whole pipeline.
      */
     private slice(stages: StageDescriptor[], from: number, to: number): StageDescriptor[] {
-        return stages.map((stage, index) =>
-            index >= from && index < to ? stage : { ...stage, enabled: false }
-        )
+        return stages.map((stage, index) => {
+            if (index >= from && index < to) return stage
+            const off = { ...stage, enabled: false }
+            this.outOfSlice.add(off)
+            return off
+        })
     }
 
     /** One request to one worker, with its events and rows mapped back onto the run's units. */
@@ -399,9 +404,11 @@ export class ScaleDpWorkerPool {
         const out: Record<string, boolean> = {}
         for (const [key, value] of Object.entries(enabled)) out[key] = value
         // A slice's out-of-range stages are disabled on the descriptor; a
-        // caller's `enabled: { X: true }` must not switch them back on.
+        // caller's `enabled: { X: true }` must not switch them back on. Only
+        // those: a stage the pipeline itself declares `enabled: false` is off
+        // by default, and the caller's `enabled` is how a run turns it on.
         stages.forEach((stage, index) => {
-            if (stage.enabled === false) {
+            if (this.outOfSlice.has(stage)) {
                 const id =
                     stage.id ??
                     (stages.findIndex((s) => s.type === stage.type) === index

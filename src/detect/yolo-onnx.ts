@@ -10,7 +10,7 @@
 
 import { getConfig } from '../core/config.js'
 import { DetectionError, upstreamError } from '../core/errors.js'
-import { decodeImage, letterbox, toImageData, toNchwFloat32 } from '../core/image.js'
+import { decodeImage, letterbox, type Size, toImageData, toNchwFloat32 } from '../core/image.js'
 import {
     ensureModelFiles,
     LazyLoad,
@@ -173,7 +173,7 @@ export class YoloOnnxDetector extends Stage<YoloOnnxDetectorParams> {
     private readonly session = new LazyLoad<import('onnxruntime-web').InferenceSession>(
         () => this.params.model
     )
-    private inputSize = DEFAULT_YOLO_INPUT
+    private inputSize: Size = { width: DEFAULT_YOLO_INPUT, height: DEFAULT_YOLO_INPUT }
 
     constructor(options: Partial<YoloOnnxDetectorParams> = {}) {
         super(
@@ -252,14 +252,10 @@ export class YoloOnnxDetector extends Stage<YoloOnnxDetectorParams> {
         const size = this.inputSize
 
         // Centred padding, no mean/std -- YOLO's convention, unlike DBNet's.
-        const fitted = letterbox(
-            source,
-            { width: size, height: size },
-            {
-                padding: 'center',
-                fill: '#ffffff',
-            }
-        )
+        const fitted = letterbox(source, size, {
+            padding: 'center',
+            fill: '#ffffff',
+        })
         const tensorData = toNchwFloat32(toImageData(fitted.canvas))
 
         const { Tensor } = await import('onnxruntime-web')
@@ -270,15 +266,15 @@ export class YoloOnnxDetector extends Stage<YoloOnnxDetectorParams> {
         }
 
         const outputs = await session.run({
-            [inputName]: new Tensor('float32', tensorData, [1, 3, size, size]),
+            [inputName]: new Tensor('float32', tensorData, [1, 3, size.height, size.width]),
         })
         const output = outputs[outputName]
         if (!output) throw new DetectionError(`Model produced no "${outputName}" output`, this.name)
 
         const raw = decodeYoloOutput(output.data as Float32Array, output.dims, this.params.scoreThreshold)
 
-        const padX = Math.trunc((size - fitted.resized.width) / 2)
-        const padY = Math.trunc((size - fitted.resized.height) / 2)
+        const padX = Math.trunc((size.width - fitted.resized.width) / 2)
+        const padY = Math.trunc((size.height - fitted.resized.height) / 2)
         const { labels, padding } = this.params
 
         const detections: Detection[] = raw.map(({ bbox, score, classId }) => {
@@ -315,14 +311,26 @@ export class YoloOnnxDetector extends Stage<YoloOnnxDetectorParams> {
     }
 }
 
-/** Input side length from the graph, falling back when the dim is symbolic. */
-function readInputSize(session: import('onnxruntime-web').InferenceSession): number {
-    const meta = (
-        session as unknown as {
-            inputMetadata?: { dims?: (number | string)[] }[]
-        }
-    ).inputMetadata?.[0]
-    const dims = meta?.dims
-    const height = dims?.[2]
-    return typeof height === 'number' && height > 0 ? height : DEFAULT_YOLO_INPUT
+/**
+ * Input size from the graph's NCHW shape. Not always square: the signature
+ * model takes 960x768 (HxW), and a square tensor fails OrtRun. A symbolic side
+ * takes the other side's size, or the default when both are symbolic.
+ *
+ * ORT reports it as `shape` on a tensor input's metadata. (This once read
+ * `dims`, which does not exist, so every model got the 960x960 default and
+ * only square 960 models worked.)
+ */
+export function readInputSize(
+    session: Pick<import('onnxruntime-web').InferenceSession, 'inputMetadata'>
+): Size {
+    const meta = session.inputMetadata?.[0]
+    const dims = meta?.isTensor ? meta.shape : undefined
+    const side = (value: number | string | undefined) =>
+        typeof value === 'number' && value > 0 ? value : undefined
+    const height = side(dims?.[2])
+    const width = side(dims?.[3])
+    return {
+        width: width ?? height ?? DEFAULT_YOLO_INPUT,
+        height: height ?? width ?? DEFAULT_YOLO_INPUT,
+    }
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { type Detection, decodeYoloOutput, iou, nonMaximumSuppression } from '../../src/detect/yolo-onnx.js'
+import {
+    type Detection,
+    decodeYoloOutput,
+    iou,
+    nonMaximumSuppression,
+    readInputSize,
+} from '../../src/detect/yolo-onnx.js'
 
 describe('iou', () => {
     it('is 1 for identical boxes and 0 when disjoint', () => {
@@ -83,5 +89,24 @@ describe('decodeYoloOutput', () => {
         expect(() => decodeYoloOutput(new Float32Array(4), [1, 4], 0.5)).toThrow(
             /Unsupported YOLO output shape/
         )
+    })
+})
+
+describe('readInputSize', () => {
+    const session = (shape: (number | string)[]) =>
+        ({ inputMetadata: [{ name: 'images', isTensor: true, type: 'float32', shape }] }) as never
+
+    it('reads a square model (face_detection, 960x960)', () => {
+        expect(readInputSize(session([1, 3, 960, 960]))).toEqual({ width: 960, height: 960 })
+    })
+
+    it('keeps height and width apart (signature_detection, 960x768 HxW)', () => {
+        expect(readInputSize(session([1, 3, 960, 768]))).toEqual({ width: 768, height: 960 })
+    })
+
+    it('fills a symbolic side from the other, both from the default', () => {
+        expect(readInputSize(session([1, 3, 'height', 640]))).toEqual({ width: 640, height: 640 })
+        expect(readInputSize(session([1, 3, 'height', 'width']))).toEqual({ width: 960, height: 960 })
+        expect(readInputSize({} as never)).toEqual({ width: 960, height: 960 })
     })
 })

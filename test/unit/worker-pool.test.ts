@@ -187,6 +187,18 @@ describe('ScaleDpWorkerPool', () => {
         expect(rows.every((row) => !('work' in row) && !('whole' in row))).toBe(true)
     })
 
+    it('runs a stage declared off when the caller turns it on', async () => {
+        const offByDefault = [{ type: 'PoolSplit' }, { type: 'PoolWork', id: 'work', enabled: false }]
+        const pool = new ScaleDpWorkerPool({ createWorker: fakeWorker, size: 2 })
+
+        const on = await pool.run(offByDefault, inputs, { enabled: { work: true } }).result
+        expect(on).toHaveLength(8)
+        expect(on.every((row) => typeof row.work === 'string')).toBe(true)
+
+        const off = await pool.run(offByDefault, inputs, { enabled: {} }).result
+        expect(off.every((row) => !('work' in row))).toBe(true)
+    })
+
     it('cancels every worker', async () => {
         const pool = new ScaleDpWorkerPool({ createWorker: fakeWorker, size: 2, pagesPerWorker: 1 })
         const run = pool.run(descriptors, [{ doc: 'abcdefghijklmnop', path: 'p' }], {
