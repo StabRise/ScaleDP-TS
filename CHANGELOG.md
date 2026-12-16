@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.6.8] - 16.12.2026
+
+### ✨ Features
+
+- **Tiled detection for small objects on big pages.** `YoloOnnxDetector`
+  (and so `SignatureDetector` and `FaceDetector`) takes `tileRows`,
+  `tileCols` and `tileOverlap`. The model runs on each overlapping tile instead
+  of the whole image, and the results are merged: non-maximum suppression, then
+  a box lying mostly inside a higher-scoring box of its class is dropped (the
+  sliver a tile edge cuts off an object). On a full A4 page the signature model
+  sees each signature at a few dozen pixels and merged or missed most of them;
+  with 4x2 tiles it found 10 signature regions where the whole page gave 3.
+  Each tile is one inference. The default stays 1x1, the whole image, as in
+  Python ScaleDP. `tileGrid`, `mergeTileDetections` and `containment` are
+  exported from `@stabrise/scaledp/detect`.
+
 ## [0.6.7] - 16.12.2026
 
 ### 🐛 Fixes
