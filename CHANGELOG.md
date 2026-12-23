@@ -1,8 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.2] - 23.12.2026
 
 ### ✨ Features
+
+- **Polish street addresses.** `PL_STREET` (group `ADDRESS`) finds an
+  address after `ul.`, `al.`, `pl.` or `os.` (or `ulica`, `aleja`, `plac`,
+  `osiedle`). With a house number the name may have up to five words,
+  lower-case ones included: `Ul. Zielone wzgórze 1`, `al. Jana Pawła II 12/4`,
+  `os. Kosmonautów 10 lok. 4`. Without a number, only capitalised words count
+  (`ul. Powstańców Śląskich`). A NER model scores these near its threshold in
+  Polish, so it found some streets and missed others.
 
 - **Progress inside a stage.** The new `stage:progress` event
   (`{ stageId, unit, done, total }`) reports how far a slow stage has got
