@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### ✨ Features
+
+- **Progress inside a stage.** The new `stage:progress` event
+  (`{ stageId, unit, done, total }`) reports how far a slow stage has got
+  through one page. Stages call `ctx.reportProgress(done, total)`; the
+  scheduler adds the page. `GlinerNer` reports each chunk of a page, so a UI
+  can show more than "working" while a local model reads it.
+
 ## [0.7.1] - 23.12.2026
 
 ### 🐛 Fixes

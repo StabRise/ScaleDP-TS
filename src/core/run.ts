@@ -116,6 +116,11 @@ export type PipelineEvent =
           message?: string
       }
     | { type: 'model:progress'; runId: string; stageId: string; progress: ModelProgress }
+    /**
+     * How far a stage has got through one unit's work, for stages slow enough
+     * to report it (`GlinerNer`: chunks of the page done of total).
+     */
+    | { type: 'stage:progress'; runId: string; stageId: string; unit: UnitRef; done: number; total: number }
     | { type: 'stage:start'; runId: string; stageId: string; index: number; unit: UnitRef; rows: number }
     | {
           type: 'stage:end'

@@ -484,7 +484,18 @@ class Run {
                 (row) => !failedUpstream(row, stage)
             )
             const initError = live ? await this.ensureInit(entry) : null
-            const ctx = this.context(entry)
+            const ctx: StageContext = {
+                ...this.context(entry),
+                reportProgress: (done, total) =>
+                    this.emit({
+                        type: 'stage:progress',
+                        runId: this.runId,
+                        stageId: entry.id,
+                        unit: ref,
+                        done,
+                        total,
+                    }),
+            }
             const apply = (batch: Row[]): Promise<Row[]> =>
                 initError === null
                     ? stage.transform(batch, ctx)

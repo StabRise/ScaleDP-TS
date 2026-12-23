@@ -117,6 +117,12 @@ export interface StageContext extends InitContext {
     /** Zero-based index of this stage in the pipeline. */
     index: number
     runId?: string
+    /**
+     * Report how far the stage has got through the unit it is working on, as
+     * `stage:progress` events. Set by the scheduler; absent when a stage is
+     * called directly.
+     */
+    reportProgress?: (done: number, total: number) => void
 }
 
 let nextStageUid = 0

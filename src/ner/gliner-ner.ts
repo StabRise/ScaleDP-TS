@@ -16,7 +16,7 @@ import {
     type ProgressListener,
 } from '../core/model-cache.js'
 import { BASE_STAGE_DEFAULTS, type BaseStageParams, resolveParams } from '../core/params.js'
-import { type InitContext, type Row, Stage } from '../core/pipeline.js'
+import { type InitContext, type Row, Stage, type StageContext } from '../core/pipeline.js'
 import type { Document } from '../schemas/document.js'
 import { createNerOutput, type Entity, type NerOutput } from '../schemas/entity.js'
 import type { NerBackend } from './backend.js'
@@ -138,7 +138,7 @@ export class GlinerNer extends Stage<GlinerNerParams> {
         }, onProgress)
     }
 
-    protected async apply(input: unknown, row: Row): Promise<NerOutput> {
+    protected async apply(input: unknown, row: Row, ctx?: StageContext): Promise<NerOutput> {
         const document = input as Document | undefined
         if (!document || typeof document.text !== 'string') {
             throw new NerError('Expected a Document with text', this.name)
@@ -147,7 +147,7 @@ export class GlinerNer extends Stage<GlinerNerParams> {
             throw upstreamError(document.exception, this.name, (message) => new NerError(message, this.name))
         }
 
-        const entities = await this.extract(document)
+        const entities = await this.extract(document, ctx?.reportProgress)
         return createNerOutput({
             path: String(row[this.params.pathCol] ?? document.path ?? 'memory'),
             entities,
@@ -155,8 +155,12 @@ export class GlinerNer extends Stage<GlinerNerParams> {
         })
     }
 
-    /** Run NER over a document and attach boxes to every entity found. */
-    async extract(document: Document): Promise<Entity[]> {
+    /**
+     * Run NER over a document and attach boxes to every entity found.
+     * `onChunk` hears each chunk as it is done -- a page is a few of them,
+     * each a full pass of the model.
+     */
+    async extract(document: Document, onChunk?: (done: number, total: number) => void): Promise<Entity[]> {
         const { labels, threshold, whiteList, chunkLength, chunkStride } = this.params
         if (document.text.trim().length === 0 || labels.length === 0) return []
 
@@ -166,9 +170,12 @@ export class GlinerNer extends Stage<GlinerNerParams> {
         const source = this.params.normaliseCasing ? normaliseCasing(document.text) : document.text
 
         const spans: DecodedSpan[] = []
-        for (const chunk of chunkText(source, chunkLength, chunkStride)) {
+        const chunks = chunkText(source, chunkLength, chunkStride)
+        onChunk?.(0, chunks.length)
+        for (const [index, chunk] of chunks.entries()) {
             const found = await backend.extract(chunk.text, labels, threshold)
             for (const span of found) spans.push(rebaseSpan(span, chunk.offset))
+            onChunk?.(index + 1, chunks.length)
         }
 
         const mapping = buildCharToBoxMap(document.text, document.bboxes)

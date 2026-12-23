@@ -620,3 +620,32 @@ describe('legacy transform', () => {
         ])
     })
 })
+
+describe('stage progress', () => {
+    /** Reports three steps of work on every row. */
+    class Steps extends Stage {
+        readonly name = 'Steps'
+        constructor() {
+            super(resolveParams<BaseStageParams>(BASE_STAGE_DEFAULTS, { inputCol: 'doc', outputCol: 'out' }))
+        }
+        protected async apply(input: unknown, _row: Row, ctx: StageContext): Promise<unknown> {
+            for (let done = 1; done <= 3; done++) ctx.reportProgress?.(done, 3)
+            return input
+        }
+        protected onError(message: string): string {
+            return message
+        }
+    }
+
+    it('reports a stage’s own progress through a unit as events', async () => {
+        const events: PipelineEvent[] = []
+        await new Pipeline([new Steps()]).run([{ doc: 'x', path: 'p' }], { onEvent: (e) => events.push(e) })
+        const progress = events.filter((e) => e.type === 'stage:progress')
+        expect(progress.map((e) => [e.done, e.total])).toEqual([
+            [1, 3],
+            [2, 3],
+            [3, 3],
+        ])
+        expect(progress.every((e) => e.unit.key === '0')).toBe(true)
+    })
+})
