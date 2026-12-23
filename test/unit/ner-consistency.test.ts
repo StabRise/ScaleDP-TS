@@ -327,3 +327,32 @@ describe('NerConsistency', () => {
         expect(() => new NerConsistency({ inputCols: ['ner'] })).toThrow(/inputCols/)
     })
 })
+
+describe('fine-grained types', () => {
+    it("keeps a pattern's type and country on every occurrence it propagates to", async () => {
+        const { buildVocabulary, applyVocabulary } = await import('../../src/stages/ner-consistency.js')
+        const { createDocument } = await import('../../src/schemas/document.js')
+        const { createBox } = await import('../../src/schemas/box.js')
+        const text = '59-900 Białogórze and again 59-900'
+        const bboxes = text
+            .split(' ')
+            .map((w, i) => createBox({ text: w, x: i * 100, y: 0, width: 90, height: 10 }))
+        const document = createDocument({ text, type: 'pdf', bboxes })
+        const seed = {
+            entity_group: 'ZIP_CODE',
+            score: 0.9,
+            word: '59-900',
+            start: 0,
+            end: 6,
+            boxes: [],
+            source: 'pattern' as const,
+            type: 'PL_ZIP',
+            country: 'PL',
+        }
+        const out = applyVocabulary(document, buildVocabulary([seed]), [seed])
+        expect(out.map((e) => [e.start, e.type, e.country, e.source])).toEqual([
+            [0, 'PL_ZIP', 'PL', 'pattern'],
+            [28, 'PL_ZIP', 'PL', 'propagated'],
+        ])
+    })
+})

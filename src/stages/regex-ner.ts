@@ -389,8 +389,12 @@ const MONTHS = [
 const MONTH = `(?:${MONTHS.join('|')})`
 const MONTH_WORD = new RegExp(`(?<!\\p{L})${MONTH}(?!\\p{L})`, 'giu')
 
-/** Phone groups are joined by dashes, dots and spaces -- never slashes, which belong to dates and references. */
-const PHONE_SEP = '(?:[ \\t]?[-.][ \\t]?|[ \\t]{1,2}|\\r?\\n)?'
+/**
+ * Phone groups are joined by dashes, dots and spaces -- never slashes, which
+ * belong to dates and references. A line break is allowed only before a
+ * group of three digits or more (see PHONE).
+ */
+const PHONE_SEP_INLINE = '(?:[ \\t]?[-.][ \\t]?|[ \\t]{1,2})?'
 /** The separator a numeric date requires. */
 const DATE_SEP = '[ \\t]?[-./][ \\t]?'
 
@@ -576,7 +580,10 @@ const GLOBAL_DETECTORS: Readonly<Record<GlobalPatternLabel, readonly Detector[]>
     PHONE: [
         {
             // Optional '+' country code and '(area)', then digit groups.
-            pattern: `(?:\\+ ?)?\\(?\\d{1,4}\\)?(?:${PHONE_SEP}\\(?\\d{1,5}\\)?){0,5}`,
+            // A group may follow a line break only if it is three digits or
+            // more: `+48 514 492 382` then a page number `1` on the next line
+            // is not one number.
+            pattern: `(?:\\+ ?)?\\(?\\d{1,4}\\)?(?:${PHONE_SEP_INLINE}\\(?\\d{1,5}\\)?|\\r?\\n\\(?\\d{3,5}\\)?){0,5}`,
             fuzzy: true,
             substitute: true,
             score: (c) => {
@@ -724,19 +731,23 @@ function regexFor(detector: Detector): FuzzyRegex {
 const AFTER_COUNTRY_CODE = /\+(?:\d{1,4}[ \t.-]?)?$/
 
 /**
- * Not inside a longer word or number, not the tail of a `1.2.3`-style chain,
+ * Not inside a longer word or number (a year's Polish `r.` aside), not the tail of a `1.2.3`-style chain,
  * and not straight after a country code: digits there are the rest of a phone
  * number, which only the phone pattern -- matching the `+` itself -- may read.
  */
 function boundaries(text: string) {
     const isAlnum = (c: string | undefined) => isDigit(c) || isLetter(c)
+    // Polish writes `r.` (roku, "year") straight after a year: `18.12.2026r.`.
+    // The `r` is not part of the number, so a match may end before it.
+    const polishYearSuffix = (i: number) => text[i] === 'r' && isDigit(text[i - 1]) && !isLetter(text[i + 1])
     const isJoin = (c: string | undefined) => c === '-' || c === '.' || c === '/'
     return {
         canStart: (i: number) =>
             !isAlnum(text[i - 1]) &&
             !(isJoin(text[i - 1]) && isDigit(text[i - 2])) &&
             !AFTER_COUNTRY_CODE.test(text.slice(Math.max(0, i - 6), i)),
-        canEnd: (i: number) => !isAlnum(text[i]) && !(isJoin(text[i]) && isDigit(text[i + 1])),
+        canEnd: (i: number) =>
+            (!isAlnum(text[i]) || polishYearSuffix(i)) && !(isJoin(text[i]) && isDigit(text[i + 1])),
     }
 }
 

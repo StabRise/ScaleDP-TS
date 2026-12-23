@@ -33,6 +33,7 @@ export {
 } from './extract-images.js'
 export type { TextBox } from './extract-text.js'
 export { extractTextBoxes, isTextItem, TEXT_LAYER_SCORE, textItemToBox } from './extract-text.js'
+export { joinRuns, runSeparator } from './join-runs.js'
 export type { AssembleOptions, MergeOptions, MergeStrategy } from './merge-text.js'
 export {
     assembleDocument,

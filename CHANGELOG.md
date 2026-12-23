@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+
+### 🐛 Fixes
+
+- **A PDF's text keeps its own spacing.** `PdfToDocument` joined every pdf.js
+  text item with a line break. Word often writes a hyphen or a dot as an item
+  of its own, so `59-900` reached NER and `RegexNer` as `59\n-\n900`, and
+  `18.12.2026r.` and `AE:PL-60930-30672-BBIUH-16` were cut the same way.
+  Postal codes, dates and IDs spread over several items were never found.
+  Items are now joined by where they sit on the page:
+  - items that touch are joined with nothing;
+  - items a word gap apart on one line get a space;
+  - anything else gets a line break.
+
+  A whitespace-only item counts as the space between its neighbours.
+  `joinRuns` and `runSeparator` are exported from `@stabrise/scaledp/pdf`.
+- **Dates with the Polish `r.`.** `18.12.2026r.` is read as the date
+  `18.12.2026`; the `r` (roku) written straight after a year no longer stops
+  the match.
+- **A phone number stops at the line break.** A group after a line break
+  must be at least three digits, so the page number `1` under a number is not
+  part of it.
+- **`NerConsistency` keeps `type` and `country`.** It rebuilt every
+  occurrence from the label alone, so a pattern's `PL_ZIP` came out as a bare
+  `ZIP_CODE`. Propagated occurrences carry them too.
+
 ## [0.7.0] - 23.12.2026
 
 ### ✨ Features

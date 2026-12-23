@@ -90,7 +90,14 @@ export interface VocabularyEntry {
     /** The folded form, as searched for. */
     phrase: string
     /** Labels to tag it with, best-scoring first. */
-    labels: { label: string; score: number; count: number }[]
+    labels: {
+        label: string
+        score: number
+        count: number
+        /** The finer `type` and `country` the label was seen with, carried onto every occurrence. */
+        type?: string
+        country?: string
+    }[]
 }
 
 /** Folded phrase -> what to tag it as. */
@@ -124,8 +131,16 @@ export function buildVocabulary(
         if (seen) {
             seen.score = Math.max(seen.score, entity.score)
             seen.count += 1
+            seen.type ??= entity.type
+            seen.country ??= entity.country
         } else {
-            entry.labels.push({ label: entity.entity_group, score: entity.score, count: 1 })
+            entry.labels.push({
+                label: entity.entity_group,
+                score: entity.score,
+                count: 1,
+                ...(entity.type ? { type: entity.type } : {}),
+                ...(entity.country ? { country: entity.country } : {}),
+            })
         }
     }
 
@@ -188,9 +203,13 @@ export function applyVocabulary(
                 continue
             }
 
-            for (const { label, score } of entry.labels) {
+            for (const { label, score, type, country } of entry.labels) {
                 const fromModel = model?.entity_group === label
+                // What exactly it is: as found here, else as the phrase was found elsewhere.
+                const finer = fromModel && model.type ? model : { type, country }
                 entities.push({
+                    ...(finer.type ? { type: finer.type } : {}),
+                    ...(finer.country ? { country: finer.country } : {}),
                     entity_group: label,
                     score: fromModel ? model.score : score,
                     word,

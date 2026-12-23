@@ -163,6 +163,8 @@ describe('national labels', () => {
         ['EIN: 12-3456789', 'US_EIN', '12-3456789'],
         ['NI number AB 12 34 56 C', 'GB_NINO', 'AB 12 34 56 C'],
         ['NHS No: 943 476 5919', 'GB_NHS', '943 476 5919'],
+        ['Białogórze, 18.12.2026r.', 'DATE', '18.12.2026'],
+        ['z dnia 6 września 2001r. o dostępie', 'DATE', '6 września 2001'],
         ['SIN: 046 454 286', 'CA_SIN', '046 454 286'],
         ['NAS 130-692-544', 'CA_SIN', '130-692-544'],
         ['GST/HST 123456782 RT0001', 'CA_BN', '123456782 RT0001'],
@@ -279,5 +281,13 @@ describe('labels', () => {
             ['ID', 'PL_NIP', 'PL'],
             ['EMAIL', 'EMAIL', undefined],
         ])
+    })
+})
+
+describe('phone numbers across lines', () => {
+    it('does not take a short number on the next line', () => {
+        const text = 'T: +48 514 492 382\n1\nBiałogórze'
+        const m = findPatternMatches(text, { labels: ['PHONE'] })
+        expect(m.map((x) => text.slice(x.start, x.end))).toEqual(['+48 514 492 382'])
     })
 })

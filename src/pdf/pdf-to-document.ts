@@ -19,6 +19,7 @@ import { type Row, Stage, type StageContext } from '../core/pipeline.js'
 import { createDocument, type Document } from '../schemas/document.js'
 import { toBytes } from '../stages/data-to-image.js'
 import { extractTextBoxes } from './extract-text.js'
+import { joinRuns } from './join-runs.js'
 import { PDF_STAGE_CONCURRENCY, POINTS_PER_INCH, pageIndexes, planPdfPages } from './pdf-to-image.js'
 import { describePdfError, withPdfDocument } from './pdfjs.js'
 import { splitRunsIntoWords } from './split-words.js'
@@ -84,7 +85,7 @@ export class PdfToDocument extends Stage<PdfToDocumentParams> {
                             [outputCol]: createDocument({
                                 path,
                                 type: 'pdf',
-                                text: runs.map((r) => r.text).join('\n'),
+                                text: joinRuns(runs),
                                 bboxes,
                             }),
                         })

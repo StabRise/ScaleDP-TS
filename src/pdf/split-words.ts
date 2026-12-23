@@ -137,7 +137,7 @@ export function splitRunIntoWords(run: TextBox): Box[] {
 }
 
 /** True reading-axis extent of a run, from its real corner-to-corner distance. */
-function readingLength(run: TextBox): number {
+export function readingLength(run: TextBox): number {
     // anchor -> anchor + readDir * L is corners[0] -> corners[1] from extraction;
     // recovering L from width/height would pick the wrong axis whenever the run
     // is taller than it is wide, since Box.width is always the longer side.
