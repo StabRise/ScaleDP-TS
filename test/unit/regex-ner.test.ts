@@ -111,11 +111,11 @@ describe('findPatternMatches', () => {
         ['Card: 4111 1111 1111 1111.', 'CREDIT_CARD', '4111 1111 1111 1111'],
         ['Card 4111 1lll 1111 1111', 'CREDIT_CARD', '4111 1lll 1111 1111'],
         ['Amex 3782 822463 10005', 'CREDIT_CARD', '3782 822463 10005'],
-        ['PESEL: 44051401359', 'PESEL', '44051401359'],
-        ['PESEL 44O514O1359', 'PESEL', '44O514O1359'],
-        ['PESEL 440514 01359', 'PESEL', '440514 01359'],
-        ['SSN 123-45-6789', 'SSN', '123-45-6789'],
-        ['SSN 123 – 45 – 678g', 'SSN', '123 – 45 – 678g'],
+        ['PESEL: 44051401359', 'PL_PESEL', '44051401359'],
+        ['PESEL 44O514O1359', 'PL_PESEL', '44O514O1359'],
+        ['PESEL 440514 01359', 'PL_PESEL', '440514 01359'],
+        ['SSN 123-45-6789', 'US_SSN', '123-45-6789'],
+        ['SSN 123 – 45 – 678g', 'US_SSN', '123 – 45 – 678g'],
         ['mail john.doe@example.com now', 'EMAIL', 'john.doe@example.com'],
         ['mail john.doe @ example .com now', 'EMAIL', 'john.doe @ example .com'],
         ['mail john©example.com', 'EMAIL', 'john©example.com'],
@@ -137,19 +137,19 @@ describe('findPatternMatches', () => {
         ['visit www.example.pl today', 'URL', 'www.example.pl'],
         ['at http ://example.com/a)', 'URL', 'http ://example.com/a'],
         ['go to stabrise.com/demo, then', 'URL', 'stabrise.com/demo'],
-        ['ul. Marszałkowska 1, 00-950 Warszawa', 'ZIP_CODE', '00-950'],
-        ['kod pocztowy: 31-042', 'ZIP_CODE', '31-042'],
-        ['New York, NY 10001', 'ZIP_CODE', '10001'],
-        ['ZIP 94105-1234', 'ZIP_CODE', '94105-1234'],
-        ['10115 Berlin', 'ZIP_CODE', '10115'],
-        ['London SW1A 1AA', 'ZIP_CODE', 'SW1A 1AA'],
-        ['Ottawa ON K1A 0B1', 'ZIP_CODE', 'K1A 0B1'],
+        ['ul. Marszałkowska 1, 00-950 Warszawa', 'PL_ZIP', '00-950'],
+        ['kod pocztowy: 31-042', 'PL_ZIP', '31-042'],
+        ['New York, NY 10001', 'US_ZIP', '10001'],
+        ['ZIP 94105-1234', 'US_ZIP', '94105-1234'],
+        ['10115 Berlin', 'DE_ZIP', '10115'],
+        ['London SW1A 1AA', 'GB_POSTCODE', 'SW1A 1AA'],
+        ['Ottawa ON K1A 0B1', 'CA_POSTCODE', 'K1A 0B1'],
         ['Tel: +48790844156', 'PHONE', '+48790844156'],
         ['IBAN: DE89 3704 0044 0532 0130 00.', 'IBAN', 'DE89 3704 0044 0532 0130 00'],
         ['GB29 NWBK 6016 1331 9268 19', 'IBAN', 'GB29 NWBK 6016 1331 9268 19'],
         ['NL91ABNA0417164300', 'IBAN', 'NL91ABNA0417164300'],
         ['konto PL61 1O90 1014 0000 0712 1981 2874', 'IBAN', 'PL61 1O90 1014 0000 0712 1981 2874'],
-        ['nr rachunku 61 1090 1014 0000 0712 1981 2874', 'IBAN', '61 1090 1014 0000 0712 1981 2874'],
+        ['nr rachunku 61 1090 1014 0000 0712 1981 2874', 'PL_NRB', '61 1090 1014 0000 0712 1981 2874'],
     ])('finds %j', (text, label, word) => {
         expect(only(text)).toEqual([label, word])
     })
@@ -176,7 +176,7 @@ describe('findPatternMatches', () => {
 
     it('scores a failed check below the default threshold', () => {
         expect(findPatternMatches('SSN 000-12-3456')).toEqual([])
-        expect(findPatternMatches('SSN 000-12-3456', { threshold: 0 })[0]?.label).toBe('SSN')
+        expect(findPatternMatches('SSN 000-12-3456', { threshold: 0 })[0]?.label).toBe('US_SSN')
         expect(findPatternMatches('ref 4111111111111112')).toEqual([])
     })
 
@@ -196,7 +196,7 @@ describe('findPatternMatches', () => {
     })
 
     it('lets validate: false accept numbers that do not check out', () => {
-        expect(only('PESEL 44051401358', { validate: false })?.[0]).toBe('PESEL')
+        expect(only('PESEL 44051401358', { validate: false })?.[0]).toBe('PL_PESEL')
     })
 
     it('rejects lookalikes in strict mode', () => {
@@ -204,7 +204,7 @@ describe('findPatternMatches', () => {
         expect(findPatternMatches('PESEL 44O514O1359', strict)).toEqual([])
         expect(findPatternMatches('Date 12.O3.2024', strict)).toEqual([])
         expect(findPatternMatches('mail john.doe @ example .com', strict)).toEqual([])
-        expect(only('PESEL 44051401359', strict)?.[0]).toBe('PESEL')
+        expect(only('PESEL 44051401359', strict)?.[0]).toBe('PL_PESEL')
     })
 
     it('scores a repaired lookalike a little lower', () => {
@@ -221,14 +221,14 @@ describe('findPatternMatches', () => {
     })
 
     it('does not let a failed bare PESEL hide the phone number it really is', () => {
-        expect(findPatternMatches('call 48790844156').map((m) => m.label)).not.toContain('PESEL')
+        expect(findPatternMatches('call 48790844156').map((m) => m.label)).not.toContain('PL_PESEL')
     })
 
     it('does not let the same digits be claimed twice', () => {
         // A PESEL is also an eleven-digit phone; a card is also several phones.
-        expect(findPatternMatches('ID 44051401359').map((m) => m.label)).toEqual(['PESEL'])
+        expect(findPatternMatches('ID 44051401359').map((m) => m.label)).toEqual(['PL_PESEL'])
         expect(findPatternMatches('4111 1111 1111 1111').map((m) => m.label)).toEqual(['CREDIT_CARD'])
-        expect(findPatternMatches('SSN 123-45-6789').map((m) => m.label)).toEqual(['SSN'])
+        expect(findPatternMatches('SSN 123-45-6789').map((m) => m.label)).toEqual(['US_SSN'])
         expect(findPatternMatches('mail jan@example.com').map((m) => m.label)).toEqual(['EMAIL'])
     })
 
@@ -249,7 +249,7 @@ describe('findPatternMatches', () => {
     it('absorbs a stray symbol within maxEdits, at a cost', () => {
         const [clean] = findPatternMatches('SSN 123-45-6789')
         const [stray] = findPatternMatches('SSN 123-45-67,89')
-        expect(stray).toMatchObject({ label: 'SSN', start: 4, end: 16 })
+        expect(stray).toMatchObject({ label: 'US_SSN', start: 4, end: 16 })
         expect(stray?.score).toBeLessThan(clean?.score ?? 0)
         expect(findPatternMatches('SSN 123-45-67,89', { maxEdits: 0 })).toEqual([])
     })
@@ -263,7 +263,7 @@ describe('findPatternMatches', () => {
     it('never absorbs a stray digit or letter', () => {
         expect(findPatternMatches('SSN 123-45-678x9')).toEqual([])
         // Read as a phone, which it could be; never as the SSN 123-45-6780.
-        expect(findPatternMatches('SSN 123-45-6780-1').map((m) => m.label)).not.toContain('SSN')
+        expect(findPatternMatches('SSN 123-45-6780-1').map((m) => m.label)).not.toContain('US_SSN')
     })
 
     it('follows a number across an OCR line break', () => {

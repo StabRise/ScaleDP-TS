@@ -1,5 +1,48 @@
 # Changelog
 
+## [Unreleased]
+
+### ✨ Features
+
+- **National identifiers by country.** `RegexNer` has one pack of labels per
+  country, each checked by its issuer's checksum where there is one:
+  - **PL**: `PL_PESEL`, `PL_NIP`, `PL_REGON`, `PL_ID_CARD`, `PL_PASSPORT`,
+    `PL_NRB`, `PL_ZIP` and `PL_EDORECZENIA` (the e-Doręczenia address
+    `AE:PL-60930-30672-BBIUH-16`).
+  - **DE**: `DE_TAX_ID`, `DE_ID_CARD`, `DE_PASSPORT`, `DE_SOCIAL_SECURITY`,
+    `DE_ZIP`.
+  - **ES**: `ES_DNI`, `ES_NIE`, `ES_CIF`, `ES_NSS`, `ES_PASSPORT`, `ES_ZIP`.
+  - **US**: `US_SSN`, `US_ITIN`, `US_EIN`, `US_ZIP`.
+  - **GB**: `GB_NINO`, `GB_NHS`, `GB_POSTCODE`.
+  - **CA**: `CA_SIN`, `CA_BN`, `CA_PASSPORT`, `CA_POSTCODE`.
+  - **AU**: `AU_TFN`, `AU_ABN`, `AU_ACN`, `AU_MEDICARE`, `AU_PASSPORT`,
+    `AU_POSTCODE`.
+
+  Some identifiers have a shape that proves nothing, such as an NHS number, a
+  REGON, a passport without a check digit, or a 3-3-3 SIN or TFN that a phone
+  number also fits. Those are reported only when the
+  text names them just before (`NHS No:`, `REGON`, `pasaporte`). When two
+  labels fit the same digits, the one the text names wins.
+- **`countries`** limits the national labels to the listed ISO 3166 codes.
+  Global labels (`DATE`, `PHONE`, `EMAIL`, `URL`, `IBAN`, `CREDIT_CARD`,
+  `COUNTRY`) always run. Empty runs every country's, as before.
+  libphonenumber-js reads phone numbers written without `+` as each listed
+  country's. `PATTERN_COUNTRIES` lists the countries that have a pack.
+- **Entities carry `type` and `country`.** A national label is reported as
+  its kind (`entity_group` `ID`, `SSN`, `PASSPORT`, `ACCOUNT` or `ZIP_CODE`),
+  with the label itself in `type` and its country in `country`. A model's `ID`
+  and a pattern's `ID` on the same span are then merged as one entity.
+
+### ⚠️ Changes
+
+- `PESEL`, `SSN` and `ZIP_CODE` were split into national labels. They are
+  still accepted in `labels` and run the labels they were split into
+  (`expandPatternLabels`, `LEGACY_PATTERN_LABELS`), but matches now report
+  the new label.
+- A PESEL is reported with `entity_group` `ID` (was `PESEL`).
+- The Polish NRB is reported as `PL_NRB` with group `ACCOUNT` (was `IBAN`).
+  Asking for `IBAN` alone no longer finds an NRB.
+
 ## [0.6.8] - 16.12.2026
 
 ### ✨ Features

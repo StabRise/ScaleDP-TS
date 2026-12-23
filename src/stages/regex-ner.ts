@@ -33,20 +33,76 @@ import { type Row, Stage } from '../core/pipeline.js'
 import type { Document } from '../schemas/document.js'
 import { createNerOutput, type Entity, type NerOutput } from '../schemas/entity.js'
 import { countryLocalesSupported, findCountries } from './countries.js'
+import { AU_PACK } from './patterns/au.js'
+import { CA_PACK } from './patterns/ca.js'
+import { DE_PACK } from './patterns/de.js'
+import { ES_PACK } from './patterns/es.js'
+import { GB_PACK } from './patterns/gb.js'
+import { PL_PACK } from './patterns/pl.js'
+import {
+    type Candidate,
+    type CountryPack,
+    type Detector,
+    FAILED_BUT_SHAPED,
+    type GlobalPatternLabel,
+    hasSeparator,
+    type LegacyPatternLabel,
+    type NationalPatternLabel,
+    type PatternDefinition,
+    type PatternLabel,
+    SEP,
+    UNVERIFIED,
+} from './patterns/shared.js'
+import { US_PACK } from './patterns/us.js'
+import { dateValid, IBAN_LENGTHS, ibanValid, luhnValid } from './patterns/validators.js'
 
-/** Entity groups this stage can emit. Names follow pdf-redaction's PII categories. */
-export type PatternLabel =
-    | 'DATE'
-    | 'PHONE'
-    | 'EMAIL'
-    | 'URL'
-    | 'IBAN'
-    | 'CREDIT_CARD'
-    | 'PESEL'
-    | 'SSN'
-    | 'ZIP_CODE'
-    | 'COUNTRY'
+export type {
+    GlobalPatternLabel,
+    LegacyPatternLabel,
+    NationalPatternLabel,
+    PatternLabel,
+} from './patterns/shared.js'
+export {
+    abnValid,
+    acnValid,
+    businessNumberValid,
+    cifValid,
+    dateValid,
+    dniValid,
+    einValid,
+    germanDocumentValid,
+    germanSocialSecurityValid,
+    ibanValid,
+    itinValid,
+    luhnValid,
+    medicareValid,
+    nhsValid,
+    nieValid,
+    ninoValid,
+    nipValid,
+    nssValid,
+    peselValid,
+    polishIdCardValid,
+    polishPassportValid,
+    regonValid,
+    sinValid,
+    ssnValid,
+    steuerIdValid,
+    tfnValid,
+} from './patterns/validators.js'
 
+/** Each country's labels, by ISO 3166 code. */
+const COUNTRY_PACKS: Readonly<Record<string, CountryPack>> = Object.freeze({
+    PL: PL_PACK,
+    DE: DE_PACK,
+    ES: ES_PACK,
+    US: US_PACK,
+    GB: GB_PACK,
+    CA: CA_PACK,
+    AU: AU_PACK,
+})
+
+/** Every label, global ones first, then each country's. */
 export const PATTERN_LABELS: readonly PatternLabel[] = Object.freeze([
     'DATE',
     'PHONE',
@@ -54,11 +110,32 @@ export const PATTERN_LABELS: readonly PatternLabel[] = Object.freeze([
     'URL',
     'IBAN',
     'CREDIT_CARD',
-    'PESEL',
-    'SSN',
-    'ZIP_CODE',
     'COUNTRY',
+    ...(Object.values(COUNTRY_PACKS).flatMap((pack) => Object.keys(pack)) as NationalPatternLabel[]),
 ])
+
+/** What each label from before the national packs stands for now. */
+export const LEGACY_PATTERN_LABELS: Readonly<Record<LegacyPatternLabel, readonly PatternLabel[]>> =
+    Object.freeze({
+        PESEL: ['PL_PESEL'],
+        SSN: ['US_SSN'],
+        ZIP_CODE: ['PL_ZIP', 'US_ZIP', 'DE_ZIP', 'ES_ZIP', 'GB_POSTCODE', 'CA_POSTCODE'],
+    })
+
+/** Countries with labels of their own, as ISO 3166 codes. */
+export const PATTERN_COUNTRIES: readonly string[] = Object.freeze(Object.keys(COUNTRY_PACKS))
+
+const isLegacyLabel = (label: string): label is LegacyPatternLabel => label in LEGACY_PATTERN_LABELS
+
+/** `labels` with every legacy label replaced by the labels it stands for. */
+export function expandPatternLabels(labels: readonly (PatternLabel | LegacyPatternLabel)[]): PatternLabel[] {
+    const out = new Set<PatternLabel>()
+    for (const label of labels) {
+        if (isLegacyLabel(label)) for (const l of LEGACY_PATTERN_LABELS[label]) out.add(l)
+        else out.add(label)
+    }
+    return [...out]
+}
 
 /** chrono-node locales with a parser worth using. */
 export const DATE_LOCALES: readonly string[] = Object.freeze([
@@ -79,8 +156,17 @@ export const DATE_LOCALES: readonly string[] = Object.freeze([
 ])
 
 export interface RegexNerParams extends BaseStageParams {
-    /** Detectors to run. */
-    labels: PatternLabel[]
+    /**
+     * Detectors to run. A legacy label -- `PESEL`, `SSN`, `ZIP_CODE` -- runs
+     * every label it was split into.
+     */
+    labels: (PatternLabel | LegacyPatternLabel)[]
+    /**
+     * ISO 3166 countries whose own labels run, such as `['PL', 'DE']`. Global
+     * labels run whatever it says; empty runs every country's. Phone numbers
+     * written without `+` are read as each listed country's, too.
+     */
+    countries: string[]
     /** Drop matches scoring below this. */
     threshold: number
     /**
@@ -131,6 +217,7 @@ export const REGEX_NER_DEFAULTS: RegexNerParams = Object.freeze({
     maxEdits: 1,
     validate: true,
     useLibraries: true,
+    countries: [],
     defaultCountry: '',
     dateLocales: ['en'],
     countryLocales: ['en', 'pl'],
@@ -242,167 +329,6 @@ export function normaliseOcrText(text: string): NormalisedText {
     return { text: out.join(''), repaired }
 }
 
-export function luhnValid(digits: string): boolean {
-    if (!/^\d{2,}$/.test(digits)) return false
-    let sum = 0
-    for (let i = 0; i < digits.length; i++) {
-        let d = Number(digits[digits.length - 1 - i])
-        if (i % 2 === 1) {
-            d *= 2
-            if (d > 9) d -= 9
-        }
-        sum += d
-    }
-    return sum % 10 === 0
-}
-
-export function dateValid(year: number, month: number, day: number): boolean {
-    if (!Number.isInteger(year) || month < 1 || month > 12 || day < 1) return false
-    return day <= new Date(Date.UTC(year, month, 0)).getUTCDate()
-}
-
-/** Month offsets encode the century: +80 for the 1800s, +20 for the 2000s, and so on. */
-const PESEL_CENTURIES: readonly [offset: number, century: number][] = [
-    [80, 1800],
-    [60, 2200],
-    [40, 2100],
-    [20, 2000],
-    [0, 1900],
-]
-const PESEL_WEIGHTS = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3]
-
-export function peselValid(digits: string): boolean {
-    if (!/^\d{11}$/.test(digits)) return false
-    const d = [...digits].map(Number)
-    const sum = PESEL_WEIGHTS.reduce((acc, w, i) => acc + w * (d[i] as number), 0)
-    if ((10 - (sum % 10)) % 10 !== d[10]) return false
-
-    const yy = Number(digits.slice(0, 2))
-    const mm = Number(digits.slice(2, 4))
-    const dd = Number(digits.slice(4, 6))
-    const [offset, century] = PESEL_CENTURIES.find(([o]) => mm > o) ?? [0, 1900]
-    return dateValid(century + yy, mm - offset, dd)
-}
-
-/** The SSA's never-issued ranges: area 000, 666 and 9xx, group 00, serial 0000. */
-export function ssnValid(digits: string): boolean {
-    if (!/^\d{9}$/.test(digits)) return false
-    const area = digits.slice(0, 3)
-    return (
-        area !== '000' &&
-        area !== '666' &&
-        area[0] !== '9' &&
-        digits.slice(3, 5) !== '00' &&
-        digits.slice(5) !== '0000'
-    )
-}
-
-/** IBAN length by country, from the SWIFT IBAN registry. */
-const IBAN_LENGTHS: Readonly<Record<string, number>> = Object.freeze({
-    AD: 24,
-    AE: 23,
-    AL: 28,
-    AT: 20,
-    AZ: 28,
-    BA: 20,
-    BE: 16,
-    BG: 22,
-    BH: 22,
-    BI: 27,
-    BR: 29,
-    BY: 28,
-    CH: 21,
-    CR: 22,
-    CY: 28,
-    CZ: 24,
-    DE: 22,
-    DJ: 27,
-    DK: 18,
-    DO: 28,
-    EE: 20,
-    EG: 29,
-    ES: 24,
-    FI: 18,
-    FK: 18,
-    FO: 18,
-    FR: 27,
-    GB: 22,
-    GE: 22,
-    GI: 23,
-    GL: 18,
-    GR: 27,
-    GT: 28,
-    HN: 28,
-    HR: 21,
-    HU: 28,
-    IE: 22,
-    IL: 23,
-    IQ: 23,
-    IS: 26,
-    IT: 27,
-    JO: 30,
-    KW: 30,
-    KZ: 20,
-    LB: 28,
-    LC: 32,
-    LI: 21,
-    LT: 20,
-    LU: 20,
-    LV: 21,
-    LY: 25,
-    MC: 27,
-    MD: 24,
-    ME: 22,
-    MK: 19,
-    MN: 20,
-    MR: 27,
-    MT: 31,
-    MU: 30,
-    NI: 28,
-    NL: 18,
-    NO: 15,
-    OM: 23,
-    PK: 24,
-    PL: 28,
-    PS: 29,
-    PT: 25,
-    QA: 29,
-    RO: 24,
-    RS: 22,
-    RU: 33,
-    SA: 24,
-    SC: 31,
-    SD: 18,
-    SE: 24,
-    SI: 19,
-    SK: 24,
-    SM: 27,
-    SO: 23,
-    ST: 25,
-    SV: 28,
-    TL: 23,
-    TN: 24,
-    TR: 26,
-    UA: 29,
-    VA: 22,
-    VG: 24,
-    XK: 20,
-    YE: 30,
-})
-
-/** Whether `iban` -- compact, upper-case -- has its country's length and passes ISO 7064 mod 97-10. */
-export function ibanValid(iban: string): boolean {
-    if (!/^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(iban) || IBAN_LENGTHS[iban.slice(0, 2)] !== iban.length) return false
-    const rearranged = iban.slice(4) + iban.slice(0, 4)
-    let remainder = 0
-    for (const char of rearranged) {
-        // A=10 ... Z=35, digits as themselves; folded in piecewise so the number never overflows.
-        const value = char >= 'A' ? String(char.charCodeAt(0) - 55) : char
-        for (const digit of value) remainder = (remainder * 10 + Number(digit)) % 97
-    }
-    return remainder === 1
-}
-
 /* ── Built-in patterns ──────────────────────────────────────────────────── */
 
 /**
@@ -463,58 +389,10 @@ const MONTHS = [
 const MONTH = `(?:${MONTHS.join('|')})`
 const MONTH_WORD = new RegExp(`(?<!\\p{L})${MONTH}(?!\\p{L})`, 'giu')
 
-/** An optional separator between digit groups: one dash, dot or slash, a space or two, or a line break. */
-const SEP = '(?:[ \\t]?[-./][ \\t]?|[ \\t]{1,2}|\\r?\\n)?'
-/** The same, required. */
-const GROUP_SEP = '(?:[ \\t]?[-./][ \\t]?|[ \\t]{1,2}|\\r?\\n)'
 /** Phone groups are joined by dashes, dots and spaces -- never slashes, which belong to dates and references. */
 const PHONE_SEP = '(?:[ \\t]?[-.][ \\t]?|[ \\t]{1,2}|\\r?\\n)?'
 /** The separator a numeric date requires. */
 const DATE_SEP = '[ \\t]?[-./][ \\t]?'
-
-/** A candidate as a detector scores it. */
-interface Candidate {
-    text: string
-    /**
-     * The digits it spells, separators dropped. A `?` stands for a character
-     * matched by substitution, whose true digit is unknown.
-     */
-    digits: string
-    validate: boolean
-    /** Up to 30 characters before the match, for detectors that read their context. */
-    before: string
-    /** Up to 40 characters after it. */
-    after: string
-}
-
-interface Detector {
-    pattern: string
-    flags?: string
-    /** Edits allowed; email addresses get none. */
-    fuzzy: boolean
-    /** Allow substitution, which leaves a digit unknown. Off where nothing could validate it. */
-    substitute: boolean
-    /** Run on the raw text instead of the normalised one. */
-    raw?: boolean
-    /** Score in [0, 1], or null to reject the candidate outright. */
-    score(c: Candidate): number | null
-    /**
-     * Whether the shape alone proves nothing -- a bare digit run. A weak
-     * candidate below threshold is simply dropped; a strong one still holds
-     * its digits against other labels (see `findPatternMatches`).
-     */
-    weak?(c: Candidate): boolean
-}
-
-const hasSeparator = (text: string) => /[^0-9A-Za-z]/.test(text)
-
-/**
- * What a candidate scores when its check fails but its shape is unmistakable:
- * four groups of four, a country code and that country's IBAN length, a date
- * like `30.02.2000` that the calendar has no room for. Just
- * over the default threshold -- reported, but plainly in doubt.
- */
-const FAILED_BUT_SHAPED = 0.55
 
 const IBAN_PATTERN = '[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?'
 
@@ -525,9 +403,6 @@ function scoreIban(c: Candidate): number | null {
     if (!c.validate) return UNVERIFIED
     return ibanValid(compact) ? 0.95 : FAILED_BUT_SHAPED
 }
-
-/** What an unverifiable but well-shaped candidate scores -- with `validate: false`, or with a digit unknown. */
-const UNVERIFIED = 0.7
 
 /** Two- and four-digit years; a two-digit one is read as 1950-2049. */
 function fullYear(yy: string): number {
@@ -603,26 +478,12 @@ const COMMON_TLDS = [
 /** A URL does not end in the sentence's own punctuation. */
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]$/
 
-const POSTAL_KEYWORD =
-    /(?:zip(?: ?code)?|postal(?: ?code)?|post ?code|kod(?: pocztowy)?|plz|code postal|c\.? ?p\.?)\s*[:.#-]?\s*$/i
-/** `NY 10001`, `CA, 94105`. */
-const US_STATE_BEFORE = /(?<!\p{L})[A-Z]{2},?\s+$/u
-/** A Polish code is written before its town: `00-950 Warszawa`. */
-const CITY_AFTER = /^\s+\p{Lu}\p{Ll}/u
-const STREET_WORDS =
-    /^\s+\p{Lu}[\p{L}-]*\s+(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|way|court|ct|place|pl)\b/iu
-
-/** A capitalised town after the code, `10115 Berlin`, and not the street after a house number, `12345 Main Street`. */
-function cityFollows(after: string): boolean {
-    return CITY_AFTER.test(after) && !STREET_WORDS.test(after)
-}
-
 /**
- * Detectors by label. Most labels have one; a label whose forms need different
- * handling -- a postal code with letters must not have them repaired into
- * digits -- has several.
+ * The global labels' detectors. Most labels have one; a label whose forms need
+ * different handling -- an IBAN read both repaired and as written -- has
+ * several. Each country's are in `./patterns/`.
  */
-export const PATTERN_DETECTORS: Readonly<Record<PatternLabel, readonly Detector[]>> = Object.freeze({
+const GLOBAL_DETECTORS: Readonly<Record<GlobalPatternLabel, readonly Detector[]>> = Object.freeze({
     EMAIL: [
         {
             // Stray spaces around '@' and '.', and '©' read for '@'. The final dot
@@ -654,20 +515,6 @@ export const PATTERN_DETECTORS: Readonly<Record<PatternLabel, readonly Detector[
             raw: true,
             score: scoreIban,
         },
-        {
-            // A Polish account number (NRB) is the IBAN without its `PL`: 26
-            // digits, written 2-4-4-4-4-4-4.
-            pattern: '\\d{2}(?: ?\\d{4}){6}',
-            fuzzy: true,
-            substitute: false,
-            score: (c) => {
-                if (c.digits.length !== 26) return null
-                if (!c.validate) return UNVERIFIED
-                if (ibanValid(`PL${c.digits}`)) return 0.9
-                return hasSeparator(c.text) ? FAILED_BUT_SHAPED : 0.3
-            },
-            weak: (c) => !hasSeparator(c.text),
-        },
     ],
     CREDIT_CARD: [
         {
@@ -683,39 +530,6 @@ export const PATTERN_DETECTORS: Readonly<Record<PatternLabel, readonly Detector[
                 // one OCR misread, a typo, a test number -- and redaction would
                 // rather over-cover it. As one bare run it could be anything.
                 return hasSeparator(c.text) ? FAILED_BUT_SHAPED : 0.3
-            },
-            weak: (c) => !hasSeparator(c.text),
-        },
-    ],
-    PESEL: [
-        {
-            // Eleven digits; OCR may split them once.
-            pattern: '(?:\\d ?){10}\\d',
-            fuzzy: true,
-            substitute: true,
-            score: (c) => {
-                if ((c.text.match(/ /g)?.length ?? 0) > 1) return null
-                if (!c.validate || c.digits.includes('?')) return UNVERIFIED
-                return peselValid(c.digits) ? 0.95 : 0.3
-            },
-            // Eleven bare digits that fail the checksum and the date are a phone
-            // number or a reference far more often than a mistyped PESEL.
-            weak: () => true,
-        },
-    ],
-    SSN: [
-        {
-            // Grouped 3-2-4 with both separators, or nine bare digits. One separator
-            // alone is a different number: `94105-1234` is a ZIP+4.
-            pattern: `\\d{3}${GROUP_SEP}\\d{2}${GROUP_SEP}\\d{4}|\\d{9}`,
-            fuzzy: true,
-            substitute: true,
-            score: (c) => {
-                // A bare nine-digit run is as likely an account number as an SSN.
-                const separated = hasSeparator(c.text)
-                if (!c.validate || c.digits.includes('?')) return separated ? UNVERIFIED : 0.45
-                if (!ssnValid(c.digits)) return 0.3
-                return separated ? 0.9 : 0.45
             },
             weak: (c) => !hasSeparator(c.text),
         },
@@ -803,49 +617,76 @@ export const PATTERN_DETECTORS: Readonly<Record<PatternLabel, readonly Detector[
     // Countries are matched against `Intl`'s names and the ISO tables rather
     // than a pattern; see `findCountries`.
     COUNTRY: [],
-    ZIP_CODE: [
-        {
-            // Polish 00-000, US 12345 and ZIP+4 12345-6789. Five bare digits are
-            // also German, French, Italian and Spanish codes -- and prices, and
-            // house numbers -- so those need their context to count.
-            pattern: '\\d{2}-\\d{3}|\\d{5}(?: ?- ?\\d{4})?',
-            fuzzy: false,
-            substitute: false,
-            score: (c) => {
-                const labelled = POSTAL_KEYWORD.test(c.before)
-                if (/^\d{2}-\d{3}$/.test(c.text)) return labelled || CITY_AFTER.test(c.after) ? 0.9 : 0.75
-                if (c.digits.length === 9) return 0.85
-                if (labelled) return 0.9
-                if (US_STATE_BEFORE.test(c.before)) return 0.85
-                if (cityFollows(c.after)) return 0.6
-                return 0.4
-            },
-            weak: (c) => c.digits.length === 5 && !c.text.includes('-'),
-        },
-        {
-            // UK (SW1A 1AA) and Canadian (K1A 0B1) codes. Their letters are part
-            // of the code, so they are read from the raw text: the lookalike
-            // repair would turn the B of 0B1 into an 8.
-            pattern:
-                '[A-Z]{1,2}\\d[A-Z\\d]? ?\\d[ABD-HJLNP-UW-Z]{2}|[ABCEGHJ-NPRSTVXY]\\d[ABCEGHJ-NPRSTV-Z] ?\\d[ABCEGHJ-NPRSTV-Z]\\d',
-            fuzzy: false,
-            substitute: false,
-            raw: true,
-            score: (c) => (POSTAL_KEYWORD.test(c.before) ? 0.9 : 0.75),
-        },
-    ],
 })
 
-/** Overlaps go to the more specific label. */
+/** Every label: its entity group, its country and its detectors. */
+export const PATTERN_DEFINITIONS: Readonly<Record<PatternLabel, PatternDefinition>> = Object.freeze({
+    ...(Object.fromEntries(
+        Object.entries(GLOBAL_DETECTORS).map(([label, detectors]) => [
+            label,
+            { group: label, country: null, detectors },
+        ])
+    ) as Record<GlobalPatternLabel, PatternDefinition>),
+    ...(Object.assign({}, ...Object.values(COUNTRY_PACKS)) as Record<
+        NationalPatternLabel,
+        PatternDefinition
+    >),
+})
+
+/** Detectors by label. */
+export const PATTERN_DETECTORS: Readonly<Record<PatternLabel, readonly Detector[]>> = Object.freeze(
+    Object.fromEntries(
+        Object.entries(PATTERN_DEFINITIONS).map(([label, definition]) => [label, definition.detectors])
+    ) as Record<PatternLabel, readonly Detector[]>
+)
+
+/**
+ * Overlaps go to the more specific label: a checksum before a shape, a shape
+ * before a bare digit run. Phone numbers come last, since nearly every number
+ * could be one.
+ */
 const PRIORITY: readonly PatternLabel[] = [
     'EMAIL',
     'URL',
+    'PL_EDORECZENIA',
     'IBAN',
+    'PL_NRB',
     'CREDIT_CARD',
-    'PESEL',
-    'SSN',
+    'PL_PESEL',
+    'DE_TAX_ID',
+    'AU_ABN',
+    'DE_SOCIAL_SECURITY',
+    'ES_NSS',
+    'PL_NIP',
+    'GB_NHS',
+    'AU_MEDICARE',
+    'PL_REGON',
+    'ES_DNI',
+    'ES_NIE',
+    'ES_CIF',
+    'GB_NINO',
+    'PL_ID_CARD',
+    'PL_PASSPORT',
+    'DE_ID_CARD',
+    'DE_PASSPORT',
+    'ES_PASSPORT',
+    'CA_PASSPORT',
+    'AU_PASSPORT',
+    'CA_BN',
+    'CA_SIN',
+    'AU_TFN',
+    'AU_ACN',
+    'US_ITIN',
+    'US_SSN',
+    'US_EIN',
     'DATE',
-    'ZIP_CODE',
+    'PL_ZIP',
+    'US_ZIP',
+    'DE_ZIP',
+    'ES_ZIP',
+    'GB_POSTCODE',
+    'CA_POSTCODE',
+    'AU_POSTCODE',
     'COUNTRY',
     'PHONE',
 ]
@@ -1080,13 +921,19 @@ export function loadPatternEngines(): Promise<PatternEngines> {
 /** A pattern hit, before it is mapped onto boxes. */
 export interface PatternMatch {
     label: PatternLabel
+    /** The entity group it is reported as: the label itself, or for a national label the kind of thing it is. */
+    group: string
+    /** ISO 3166 code of a national label; null for a global one. */
+    country: string | null
     score: number
     start: number
     end: number
 }
 
 export interface FindPatternOptions {
-    labels?: readonly PatternLabel[]
+    labels?: readonly (PatternLabel | LegacyPatternLabel)[]
+    /** Countries whose own labels run; empty or left out runs every country's. */
+    countries?: readonly string[]
     threshold?: number
     ocrTolerant?: boolean
     maxEdits?: number
@@ -1098,8 +945,10 @@ export interface FindPatternOptions {
     countryLocales?: readonly string[]
 }
 
-interface Scored extends PatternMatch {
+interface Scored extends Omit<PatternMatch, 'group' | 'country'> {
     fromLibrary: boolean
+    /** The text names the identifier just before it. */
+    labelled: boolean
     /** Needed a character absorbed to match, which can regroup digits into a different shape. */
     regrouped: boolean
     weak: boolean
@@ -1121,7 +970,11 @@ interface Scored extends PatternMatch {
  * SSN, though, may well be a phone.
  */
 export function findPatternMatches(text: string, options: FindPatternOptions = {}): PatternMatch[] {
-    const labels = options.labels ?? PATTERN_LABELS
+    const countries = options.countries ?? []
+    const labels = expandPatternLabels(options.labels ?? PATTERN_LABELS).filter((label) => {
+        const country = PATTERN_DEFINITIONS[label].country
+        return country === null || countries.length === 0 || countries.includes(country)
+    })
     const threshold = options.threshold ?? REGEX_NER_DEFAULTS.threshold
     const tolerant = options.ocrTolerant ?? REGEX_NER_DEFAULTS.ocrTolerant
     const maxEdits = tolerant ? (options.maxEdits ?? REGEX_NER_DEFAULTS.maxEdits) : 0
@@ -1174,6 +1027,7 @@ export function findPatternMatches(text: string, options: FindPatternOptions = {
                     fromLibrary: false,
                     regrouped: m.edits.some((e) => e.kind === 'insert'),
                     weak: detector.weak?.(candidate) ?? false,
+                    labelled: detector.labelled?.(candidate) ?? false,
                 })
             }
         }
@@ -1190,6 +1044,7 @@ export function findPatternMatches(text: string, options: FindPatternOptions = {
                 fromLibrary: true,
                 regrouped: false,
                 weak: false,
+                labelled: false,
             })
         }
     }
@@ -1204,11 +1059,17 @@ export function findPatternMatches(text: string, options: FindPatternOptions = {
                 fromLibrary: false,
                 regrouped: false,
                 weak: m.weak,
+                labelled: false,
             })
         }
     }
     if (labels.includes('PHONE') && engines.findPhones) {
-        fromLibrary('PHONE', engines.findPhones(normalised, options.defaultCountry ?? ''))
+        // A number without `+` is read as each country's in turn; the same span
+        // found twice is settled with the rest of the candidates.
+        const phoneCountries = [...new Set([options.defaultCountry ?? '', ...countries].filter(Boolean))]
+        for (const country of phoneCountries.length > 0 ? phoneCountries : ['']) {
+            fromLibrary('PHONE', engines.findPhones(normalised, country))
+        }
     }
     if (labels.includes('DATE') && engines.findDates) {
         fromLibrary(
@@ -1248,11 +1109,14 @@ export function findPatternMatches(text: string, options: FindPatternOptions = {
     // Within a label, the better reading wins outright: a 16-digit card with a
     // smudged last digit over the 15 clean digits in front of the smudge.
     const perLabel = PRIORITY.flatMap((label) => keep(pool.filter((c) => c.label === label).sort(byScore)))
-    // Across labels, a reading that kept the text's own grouping first, then specificity.
+    // Across labels, a reading that kept the text's own grouping first, then
+    // one the text names -- `Steuer-ID: ...` over the PESEL the same eleven
+    // digits would also make -- then specificity.
     const claimed = keep(
         perLabel.sort(
             (a, b) =>
                 Number(a.regrouped) - Number(b.regrouped) ||
+                Number(b.labelled) - Number(a.labelled) ||
                 PRIORITY.indexOf(a.label) - PRIORITY.indexOf(b.label) ||
                 byScore(a, b)
         )
@@ -1260,7 +1124,14 @@ export function findPatternMatches(text: string, options: FindPatternOptions = {
     return claimed
         .filter((m) => m.score >= threshold)
         .sort((a, b) => a.start - b.start)
-        .map(({ label, score, start, end }) => ({ label, score, start, end }))
+        .map(({ label, score, start, end }) => ({
+            label,
+            group: PATTERN_DEFINITIONS[label].group,
+            country: PATTERN_DEFINITIONS[label].country,
+            score,
+            start,
+            end,
+        }))
 }
 
 /** `findPatternMatches`, with each hit turned into an `Entity` carrying its boxes. */
@@ -1271,14 +1142,16 @@ export function findPatternEntities(
     const matches = findPatternMatches(document.text, options)
     if (matches.length === 0) return []
     const mapping = buildCharToBoxMap(document.text, document.bboxes)
-    return matches.map(({ label, score, start, end }) => ({
-        entity_group: label,
+    return matches.map(({ label, group, country, score, start, end }) => ({
+        entity_group: group,
         score,
         word: document.text.slice(start, end),
         start,
         end,
         boxes: boxesForRange(mapping, document.bboxes, start, end),
         source: 'pattern',
+        type: label,
+        ...(country ? { country } : {}),
     }))
 }
 
@@ -1291,10 +1164,20 @@ export class RegexNer extends Stage<RegexNerParams> {
         super(
             resolveParams(REGEX_NER_DEFAULTS, options, {
                 labels: (value) => {
-                    const unknown = value.filter((label) => !PATTERN_LABELS.includes(label))
+                    const unknown = value.filter(
+                        (label) => !isLegacyLabel(label) && !PATTERN_LABELS.includes(label)
+                    )
                     if (unknown.length > 0) {
                         throw new RangeError(
                             `labels must be drawn from ${PATTERN_LABELS.join(', ')}; unknown: ${unknown.join(', ')}`
+                        )
+                    }
+                },
+                countries: (value) => {
+                    const invalid = value.filter((code) => !/^[A-Z]{2}$/.test(code))
+                    if (invalid.length > 0) {
+                        throw new RangeError(
+                            `countries must be ISO 3166 codes such as "PL"; received ${invalid.join(', ')}`
                         )
                     }
                 },
@@ -1348,6 +1231,7 @@ export class RegexNer extends Stage<RegexNerParams> {
 
         const {
             labels,
+            countries,
             threshold,
             ocrTolerant,
             maxEdits,
@@ -1359,6 +1243,7 @@ export class RegexNer extends Stage<RegexNerParams> {
         } = this.params
         const entities = findPatternEntities(document, {
             labels,
+            countries,
             threshold,
             ocrTolerant,
             maxEdits,

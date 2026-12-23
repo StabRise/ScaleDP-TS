@@ -24,6 +24,14 @@ export interface Entity {
      * propagated onto it -- and by `RegexNer`, as `'pattern'`.
      */
     source?: EntitySource
+    /**
+     * What exactly was found, finer than `entity_group`: `RegexNer` reports a
+     * Polish NIP as group `ID`, type `PL_NIP`. Unset where the producer knows
+     * only the group.
+     */
+    type?: string
+    /** ISO 3166 code of the country the identifier belongs to, when it has one. */
+    country?: string
 }
 
 export interface NerOutput {

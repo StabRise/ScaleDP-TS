@@ -55,7 +55,13 @@ import { IMAGE_CROP_BOXES_DEFAULTS, ImageCropBoxes } from '../stages/image-crop-
 import { IMAGE_DRAW_BOXES_DEFAULTS, ImageDrawBoxes } from '../stages/image-draw-boxes.js'
 import { NER_CONSISTENCY_DEFAULTS, NerConsistency } from '../stages/ner-consistency.js'
 import { NER_MERGER_DEFAULTS, NerMerger } from '../stages/ner-merger.js'
-import { DATE_LOCALES, PATTERN_LABELS, REGEX_NER_DEFAULTS, RegexNer } from '../stages/regex-ner.js'
+import {
+    DATE_LOCALES,
+    PATTERN_COUNTRIES,
+    PATTERN_LABELS,
+    REGEX_NER_DEFAULTS,
+    RegexNer,
+} from '../stages/regex-ner.js'
 import type { ColumnKind, StageParamOption, StageParamSpec, StageSpec } from './types.js'
 
 /**
@@ -137,19 +143,56 @@ const CONSISTENCY_SCOPE_OPTIONS: readonly StageParamOption[] = Object.freeze([
 
 const PATTERN_LABEL_TITLES: Readonly<Record<string, string>> = {
     DATE: 'Numeric and named-month dates, calendar-checked',
-    PHONE: 'Phone numbers; libphonenumber-js when installed',
+    PHONE: 'Phone numbers; libphonenumber-js when installed, read as each listed country',
     EMAIL: 'E-mail addresses, tolerating OCR spaces and © for @',
     URL: 'Web addresses with a scheme or www., or a bare domain on a common TLD',
-    IBAN: 'Bank accounts: IBAN by mod 97 and country length, and the Polish NRB',
+    IBAN: 'Bank accounts: IBAN by mod 97 and country length',
     CREDIT_CARD: 'Card numbers, Luhn-checked',
-    PESEL: 'Polish national ID, checksum and birth date checked',
-    SSN: 'US Social Security numbers',
-    ZIP_CODE: 'Postal codes: PL 00-000, US ZIP and ZIP+4, UK, Canada; bare five digits need context',
     COUNTRY: 'Country names and ISO codes; ambiguous ones need a label such as Nationality:',
+    PL_PESEL: 'Poland: PESEL, checksum and birth date checked',
+    PL_NIP: 'Poland: NIP tax number, mod 11',
+    PL_REGON: 'Poland: REGON, 9 or 14 digits; needs the word REGON',
+    PL_ID_CARD: 'Poland: ID card number (dowód osobisty), check digit',
+    PL_PASSPORT: 'Poland: passport number, check digit',
+    PL_NRB: 'Poland: bank account number (NRB), mod 97',
+    PL_ZIP: 'Poland: postal code 00-000',
+    PL_EDORECZENIA: 'Poland: e-Doręczenia address AE:PL-…',
+    DE_TAX_ID: 'Germany: Steuer-ID, ISO 7064 check digit',
+    DE_ID_CARD: 'Germany: Personalausweis number, 7-3-1 check digit',
+    DE_PASSPORT: 'Germany: passport number; needs the word Reisepass or Passnummer',
+    DE_SOCIAL_SECURITY: 'Germany: Rentenversicherungsnummer, check digit',
+    DE_ZIP: 'Germany: PLZ; bare five digits need context',
+    ES_DNI: 'Spain: DNI, control letter',
+    ES_NIE: 'Spain: NIE, control letter',
+    ES_CIF: 'Spain: CIF, control digit or letter',
+    ES_NSS: 'Spain: Seguridad Social number, mod 97',
+    ES_PASSPORT: 'Spain: passport number; needs the word pasaporte',
+    ES_ZIP: 'Spain: código postal 01000-52999; bare five digits need context',
+    US_SSN: 'United States: Social Security number',
+    US_ITIN: 'United States: ITIN',
+    US_EIN: 'United States: EIN',
+    US_ZIP: 'United States: ZIP and ZIP+4',
+    GB_NINO: 'United Kingdom: National Insurance number',
+    GB_NHS: 'United Kingdom: NHS number, mod 11; needs the word NHS',
+    GB_POSTCODE: 'United Kingdom: postcode',
+    CA_SIN: 'Canada: Social Insurance Number, Luhn-checked',
+    CA_BN: 'Canada: Business Number; the 9-digit root alone needs the words BN or business number',
+    CA_PASSPORT: 'Canada: passport number; needs the word passport or passeport',
+    CA_POSTCODE: 'Canada: postal code',
+    AU_TFN: 'Australia: Tax File Number, mod 11',
+    AU_ABN: 'Australia: ABN, mod 89',
+    AU_ACN: 'Australia: ACN, check digit; needs the word ACN',
+    AU_MEDICARE: 'Australia: Medicare card number, check digit',
+    AU_PASSPORT: 'Australia: passport number; needs the word passport',
+    AU_POSTCODE: 'Australia: postcode; needs a state or the word postcode before it',
 }
 
 const PATTERN_LABEL_OPTIONS: readonly StageParamOption[] = Object.freeze(
     PATTERN_LABELS.map((label) => ({ value: label, label, title: PATTERN_LABEL_TITLES[label] }))
+)
+
+const PATTERN_COUNTRY_OPTIONS: readonly StageParamOption[] = Object.freeze(
+    PATTERN_COUNTRIES.map((country) => ({ value: country, label: country }))
 )
 
 const DATE_LOCALE_OPTIONS: readonly StageParamOption[] = Object.freeze(
@@ -1374,7 +1417,7 @@ export const STAGE_SPECS: readonly StageSpec[] = Object.freeze([
         group: 'Understand',
         subpath: '@stabrise/scaledp',
         summary:
-            'Find dates, phones, e-mails, URLs, IBANs, card numbers, PESEL, SSN, postal codes and countries with OCR-tolerant patterns.',
+            'Find dates, phones, e-mails, URLs, IBANs, card numbers, countries and national IDs, tax numbers and postal codes (PL, DE, ES, US, GB, CA, AU) with OCR-tolerant patterns.',
         consumes: ['document'],
         produces: 'ner',
         defaults: asRecord(REGEX_NER_DEFAULTS),
@@ -1385,7 +1428,14 @@ export const STAGE_SPECS: readonly StageSpec[] = Object.freeze([
                 kind: 'stringList',
                 label: 'Detect',
                 options: PATTERN_LABEL_OPTIONS,
-                help: 'Which identifiers to look for.',
+                help: 'Which identifiers to look for. PESEL, SSN and ZIP_CODE are still accepted, for the labels they were split into.',
+            },
+            {
+                key: 'countries',
+                kind: 'stringList',
+                label: 'Countries',
+                options: PATTERN_COUNTRY_OPTIONS,
+                help: 'Countries whose own identifiers to look for. Empty looks for every country’s. Global labels always run.',
             },
             {
                 key: 'threshold',
