@@ -41,6 +41,19 @@ const idCardNamed = labelledBy([
 ])
 const passportNamed = labelledBy(['paszport(?:u)?', 'nr paszportu', 'passport(?: no)?'])
 
+/** `ul.`, `al.`, `pl.`, `os.` and their full words, in either case. */
+const STREET_PREFIX =
+    '(?:[Uu][Ll]|[Aa][Ll]|[Pp][Ll]|[Oo][Ss])\\.[ \\t]?|(?:[Uu]lica|[Aa]leja|[Pp]lac|[Oo]siedle)[ \\t]+'
+/** The street name's first word: a capital (`Zielone`), or a day as in `3 Maja`. */
+const STREET_FIRST = "(?:\\p{Lu}[\\p{L}'’-]*\\.?|\\d{1,2})"
+/** Later words may be lower case: `Zielone wzgórze`, `Jana Pawła II`. */
+const STREET_WORD = "[\\p{L}'’-]+\\.?"
+/** 12, 12A, 5/7, 10 m. 4, 7 lok. 2. */
+const HOUSE_NUMBER =
+    '\\d{1,4}[A-Za-z]?(?:[ \\t]?/[ \\t]?\\d{1,4}[A-Za-z]?)?(?:[ \\t]+(?:m|lok)\\.[ \\t]?\\d{1,4})?'
+/** `et al.` is a citation, not an avenue. */
+const notCitation = (before: string) => !/(?<!\p{L})et\s*$/iu.test(before)
+
 /**
  * A letter-and-digit document number: strong when its check digit holds, and
  * only worth reporting with a failed one when the text names it.
@@ -175,6 +188,30 @@ export const PL_PACK: CountryPack = Object.freeze({
                 fuzzy: false,
                 substitute: false,
                 score: (c) => (POSTAL_KEYWORD.test(c.before) || CITY_AFTER.test(c.after) ? 0.9 : 0.75),
+            },
+        ],
+    },
+    PL_STREET: {
+        group: 'ADDRESS',
+        country: 'PL',
+        detectors: [
+            {
+                // ul. Zielone wzgórze 1, al. Jana Pawła II 12/4, ul. 3 Maja 5:
+                // the prefix, a name of up to five words, and a house number.
+                pattern: `(?:${STREET_PREFIX})${STREET_FIRST}(?:[ \\t]+${STREET_WORD}){0,4}[ \\t]+${HOUSE_NUMBER}`,
+                fuzzy: false,
+                substitute: false,
+                raw: true,
+                score: (c) => (notCitation(c.before) ? 0.9 : null),
+            },
+            {
+                // Without a number the name has nothing to stop at, so every
+                // word of it must be capitalised: ul. Powstańców Śląskich.
+                pattern: `(?:${STREET_PREFIX})${STREET_FIRST}(?:[ \\t]+\\p{Lu}[\\p{L}'’-]*\\.?){0,3}`,
+                fuzzy: false,
+                substitute: false,
+                raw: true,
+                score: (c) => (notCitation(c.before) ? 0.75 : null),
             },
         ],
     },

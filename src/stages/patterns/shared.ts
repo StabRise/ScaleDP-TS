@@ -18,6 +18,7 @@ export type NationalPatternLabel =
     | 'PL_NRB'
     | 'PL_ZIP'
     | 'PL_EDORECZENIA'
+    | 'PL_STREET'
     | 'DE_TAX_ID'
     | 'DE_ID_CARD'
     | 'DE_PASSPORT'

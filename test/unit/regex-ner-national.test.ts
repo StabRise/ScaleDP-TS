@@ -291,3 +291,38 @@ describe('phone numbers across lines', () => {
         expect(m.map((x) => text.slice(x.start, x.end))).toEqual(['+48 514 492 382'])
     })
 })
+
+describe('Polish street addresses', () => {
+    const streets = (text: string) =>
+        findPatternMatches(text, { labels: ['PL_STREET'] }).map((m) => text.slice(m.start, m.end))
+
+    it.each([
+        ['Ul. Zielone wzgórze 1 59-900 Białogórze', 'Ul. Zielone wzgórze 1'],
+        ['ul. Powstańców Śląskich 186\n53-139 Wrocław', 'ul. Powstańców Śląskich 186'],
+        ['al. Jana Pawła II 12/4, Kraków', 'al. Jana Pawła II 12/4'],
+        ['ul. 3 Maja 5', 'ul. 3 Maja 5'],
+        ['mieszka przy ul.Długiej 7 m. 3', 'ul.Długiej 7 m. 3'],
+        ['pl. Grunwaldzki 2A', 'pl. Grunwaldzki 2A'],
+        ['os. Kosmonautów 10 lok. 4', 'os. Kosmonautów 10 lok. 4'],
+        ['Aleja Róż 8', 'Aleja Róż 8'],
+        ['Adres: ul. Marszałkowska', 'ul. Marszałkowska'],
+    ])('finds %j', (text, street) => {
+        expect(streets(text)).toEqual([street])
+    })
+
+    it('leaves citations and plain prose alone', () => {
+        expect(streets('Smith et al. Nature 12')).toEqual([])
+        expect(streets('Total. Sum 12')).toEqual([])
+        // Without a number, a lower-case word is not part of the name.
+        expect(streets('ul. Długa w Warszawie')).toEqual(['ul. Długa'])
+    })
+
+    it('reports an address, and keeps the postcode beside it', () => {
+        const text = 'Ul. Zielone wzgórze 1 59-900 Białogórze'
+        const found = findPatternMatches(text, { countries: ['PL'] })
+        expect(found.map((m) => [m.label, m.group, text.slice(m.start, m.end)])).toEqual([
+            ['PL_STREET', 'ADDRESS', 'Ul. Zielone wzgórze 1'],
+            ['PL_ZIP', 'ZIP_CODE', '59-900'],
+        ])
+    })
+})

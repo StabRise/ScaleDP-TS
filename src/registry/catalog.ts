@@ -157,6 +157,7 @@ const PATTERN_LABEL_TITLES: Readonly<Record<string, string>> = {
     PL_NRB: 'Poland: bank account number (NRB), mod 97',
     PL_ZIP: 'Poland: postal code 00-000',
     PL_EDORECZENIA: 'Poland: e-Doręczenia address AE:PL-…',
+    PL_STREET: 'Poland: street address after ul./al./pl./os., with its house number',
     DE_TAX_ID: 'Germany: Steuer-ID, ISO 7064 check digit',
     DE_ID_CARD: 'Germany: Personalausweis number, 7-3-1 check digit',
     DE_PASSPORT: 'Germany: passport number; needs the word Reisepass or Passnummer',

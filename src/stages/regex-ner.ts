@@ -687,6 +687,7 @@ const PRIORITY: readonly PatternLabel[] = [
     'US_SSN',
     'US_EIN',
     'DATE',
+    'PL_STREET',
     'PL_ZIP',
     'US_ZIP',
     'DE_ZIP',

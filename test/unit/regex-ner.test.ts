@@ -137,7 +137,7 @@ describe('findPatternMatches', () => {
         ['visit www.example.pl today', 'URL', 'www.example.pl'],
         ['at http ://example.com/a)', 'URL', 'http ://example.com/a'],
         ['go to stabrise.com/demo, then', 'URL', 'stabrise.com/demo'],
-        ['ul. Marszałkowska 1, 00-950 Warszawa', 'PL_ZIP', '00-950'],
+        ['Marszałkowska 1, 00-950 Warszawa', 'PL_ZIP', '00-950'],
         ['kod pocztowy: 31-042', 'PL_ZIP', '31-042'],
         ['New York, NY 10001', 'US_ZIP', '10001'],
         ['ZIP 94105-1234', 'US_ZIP', '94105-1234'],
